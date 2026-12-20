@@ -90,6 +90,18 @@ Dans **Plus › Intelligence artificielle**, collez au moins une clé (Claude, C
 - **Mise à jour de la base** : les nouvelles colonnes sont ajoutées automatiquement au démarrage, rien à refaire dans Supabase.
 - **Sécurité** : les clés collées dans l'administration sont stockées dans votre base Supabase et ne sont jamais réaffichées en entier.
 
+## Hébergement sur un VPS (Docker)
+L'agent peut aussi tourner sur votre propre serveur, dans un conteneur Docker qui redémarre tout seul (plantage ou reboot). La base reste Supabase.
+```bash
+sudo git clone https://github.com/jeanbertinkiomba243/agent-ia.git /opt/agent-ia
+cd /opt/agent-ia
+sudo cp .env.example .env && sudo nano .env   # DATABASE_URL, ADMIN_PASSWORD, SESSION_SECRET, INTERNAL_SECRET, PUBLIC_URL=https://votre-domaine
+sudo docker compose up -d --build             # écoute sur le port 3001 (changez-le avec AGENT_PORT=... dans .env)
+curl http://127.0.0.1:3001/health             # doit répondre {"ok":true}
+```
+Mise à jour : `cd /opt/agent-ia && sudo git pull && sudo docker compose up -d --build`. Journal : `sudo docker compose logs -f --tail 100`.
+Sur le VPS, les relances tournent chaque minute dans le serveur : n'utilisez pas en même temps le site Netlify sur la même base, sinon les relances partent en double.
+
 ## Développement local
 ```bash
 npm install
