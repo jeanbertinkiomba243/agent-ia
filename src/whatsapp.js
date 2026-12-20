@@ -53,6 +53,9 @@ export function whatsappConfig() {
   };
 }
 
+/** Destinataire : identifiant masqué (…@lid) gardé pour ce client, sinon son numéro. */
+const recipient = (phone) => db().lidMap?.[phone] || phone;
+
 /** Le fournisseur choisi est-il prêt à envoyer ? */
 export function whatsappReady(cfg = whatsappConfig()) {
   if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].ready(cfg[cfg.provider]);
@@ -85,7 +88,7 @@ export async function sendText(phone, text) {
   const cfg = whatsappConfig();
   const qr = QR_PROVIDERS[cfg.provider];
   for (const part of splitText(text)) {
-    if (qr) await qr.sendText(cfg[cfg.provider], phone, part);
+    if (qr) await qr.sendText(cfg[cfg.provider], recipient(phone), part);
     else if (cfg.provider === "meta") await sendMeta(cfg.meta, phone, part);
     else await sendWhatixo(cfg.whatixo, phone, part);
   }
@@ -126,7 +129,7 @@ function describeBody(body) {
 /** Envoie un vocal accessible publiquement à l'adresse audioUrl. */
 export async function sendAudio(phone, audioUrl) {
   const cfg = whatsappConfig();
-  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendAudio(cfg[cfg.provider], phone, audioUrl);
+  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendAudio(cfg[cfg.provider], recipient(phone), audioUrl);
   if (cfg.provider === "meta") {
     const m = cfg.meta;
     if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré");
@@ -150,7 +153,7 @@ export async function sendAudio(phone, audioUrl) {
 /** Envoie une photo ou une vidéo (lien public https) avec une légende facultative. */
 export async function sendMedia(phone, { type, url, caption = "" }) {
   const cfg = whatsappConfig();
-  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendMedia(cfg[cfg.provider], phone, { type, url, caption });
+  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendMedia(cfg[cfg.provider], recipient(phone), { type, url, caption });
   const kind = type === "video" ? "video" : "image";
   if (cfg.provider === "meta") {
     const m = cfg.meta;

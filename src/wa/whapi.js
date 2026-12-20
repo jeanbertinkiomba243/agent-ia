@@ -13,22 +13,22 @@ export function ready(c) {
   return Boolean(c.token);
 }
 
-function check(c) {
+function check0(c) {
   if (!c.token) throw new Error("Whapi.Cloud non configuré : jeton (token) manquant. Copiez-le depuis le tableau de bord Whapi.");
 }
 
 export async function sendText(c, phone, text) {
-  check(c);
+  check0(c);
   await callJson("Envoi Whapi", `${base(c)}/messages/text`, { headers: auth(c), body: { to: phone, body: text } });
 }
 
 export async function sendAudio(c, phone, audioUrl) {
-  check(c);
+  check0(c);
   await callJson("Envoi du vocal Whapi", `${base(c)}/messages/voice`, { headers: auth(c), body: { to: phone, media: audioUrl } });
 }
 
 export async function sendMedia(c, phone, { type, url, caption = "" }) {
-  check(c);
+  check0(c);
   const kind = type === "video" ? "video" : "image";
   await callJson(`Envoi ${kind === "video" ? "de la vidéo" : "de la photo"} Whapi`, `${base(c)}/messages/${kind}`, {
     headers: auth(c), body: { to: phone, media: url, ...(caption ? { caption } : {}) },
@@ -37,7 +37,7 @@ export async function sendMedia(c, phone, { type, url, caption = "" }) {
 
 /** Branche le webhook et le téléchargement automatique des vocaux et photos. */
 export async function connect(c, webhookUrl) {
-  check(c);
+  check0(c);
   await callJson("Réglage Whapi", `${base(c)}/settings`, {
     method: "PATCH",
     headers: auth(c),
@@ -70,10 +70,12 @@ export function parse(body) {
   const out = [];
   for (const m of Array.isArray(body?.messages) ? body.messages : []) {
     const chat = String(m.chat_id || "");
-    if (!chat.endsWith("@s.whatsapp.net")) continue; // groupes, statuts, chaînes : ignorés
+    // Numéro classique (…@s.whatsapp.net) ou numéro masqué par WhatsApp (…@lid) ; groupes, statuts, chaînes : ignorés.
+    const lid = chat.endsWith("@lid");
+    if (!chat.endsWith("@s.whatsapp.net") && !lid) continue;
     const phone = normalizePhone(chat);
     if (!phone) continue;
-    const base = { id: String(m.id || ""), phone, name: m.from_me ? "" : String(m.from_name || "") };
+    const base = { id: String(m.id || ""), phone, name: m.from_me ? "" : String(m.from_name || ""), ...(lid ? { lid: chat } : {}) };
     if (m.from_me) {
       // Messages envoyés par l'agent lui-même (source "api") : déjà enregistrés.
       if (m.source === "api") continue;
@@ -102,4 +104,29 @@ export async function download(c, item) {
   if (!res.ok) throw new Error(`Téléchargement du fichier Whapi impossible (${res.status})`);
   const type = res.headers.get("content-type") || "";
   return { buffer: Buffer.from(await res.arrayBuffer()), mime: type && !type.includes("octet-stream") ? type : item.mime || "application/octet-stream" };
+}
+
+/** Numéro réel d'un client masqué (…@lid), si WhatsApp le connaît. */
+export async function resolveLid(c, lid) {
+  try {
+    const r = await callJson("Numéro Whapi", `${base(c)}/contacts/ids/${encodeURIComponent(lid)}`, { method: "GET", headers: auth(c), timeout: 8000 });
+    const id = String(r.id || "");
+    return id.endsWith("@s.whatsapp.net") ? normalizePhone(id) : "";
+  } catch {
+    return "";
+  }
+}
+
+/** État du canal et adresse du webhook réglée chez Whapi (pour l'administration). */
+export async function check(c) {
+  check0(c);
+  const [health, settings] = await Promise.all([
+    callJson("État Whapi", `${base(c)}/health`, { method: "GET", headers: auth(c), timeout: 10000 }).catch((e) => ({ error: e.message })),
+    callJson("Réglages Whapi", `${base(c)}/settings`, { method: "GET", headers: auth(c), timeout: 10000 }).catch((e) => ({ error: e.message })),
+  ]);
+  return {
+    status: health.error || health.status?.text || JSON.stringify(health.status || health).slice(0, 200),
+    webhooks: settings.error ? settings.error : (settings.webhooks || []).map((w) => ({ url: w.url, mode: w.mode, events: (w.events || []).map((e) => `${e.type} ${e.method}`).join(", ") })),
+    autoDownload: settings.media?.auto_download || [],
+  };
 }
