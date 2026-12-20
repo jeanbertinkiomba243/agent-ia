@@ -5,11 +5,13 @@ import crypto from "node:crypto";
 import {
   db, load, getContact, findContact, updateContact, addMessage, recentMessages, lockContact, unlockContact,
   addFollowup, dueFollowups, claimFollowup, getFollowup, updateFollowup, sentFollowupCount, silentContacts,
+  saveMedia, getMedia, holdForHuman, claimExpiredHolds, recentlySent,
 } from "./db.js";
 import { generateReply } from "./agent.js";
 import { downloadMedia, transcribe, synthesize } from "./media.js";
 import { sendText, sendAudio } from "./whatsapp.js";
 import { refreshStaleSources } from "./sources.js";
+import { describeImage } from "./vision.js";
 import { nextSendWindow, localHour } from "./time.js";
 
 const REPLY_DELAY_MS = Number(process.env.REPLY_DELAY_MS ?? 3000);
@@ -40,9 +42,10 @@ export async function trigger(job) {
 export async function runJob(job) {
   await load();
   if (job.type === "incoming") return processIncoming(job.item);
-  if (job.type === "reply") return processReply(job.phone, job.afterId, { send: !job.test });
+  if (job.type === "reply") return processReply(job.phone, job.afterId, { send: !job.test, force: !!job.force });
   if (job.type === "followup") return processFollowup(job.id);
   if (job.type === "cron") return runCron();
+  if (job.type === "test-image") return processTestImage(job);
 }
 
 // ---------------------------------------------------------------------------
@@ -50,8 +53,15 @@ export async function runJob(job) {
 // ---------------------------------------------------------------------------
 export async function processIncoming(it) {
   await getContact(it.phone, it.name);
+  if (it.kind === "echo") return processEcho(it);
   let text = it.text;
   let voice = false;
+  let mediaId = "";
+  if (it.kind === "image") {
+    const r = await handleImage(it);
+    text = r.text;
+    mediaId = r.mediaId;
+  }
   if (it.kind === "audio") {
     voice = true;
     if (db().settings.features.transcription) {
@@ -69,11 +79,81 @@ export async function processIncoming(it) {
     }
   }
   await updateContact(it.phone, { lastInboundVoice: voice });
-  const msg = await addMessage(it.phone, { externalId: it.id || null, role: "user", source: "client", text, voice });
+  const msg = await addMessage(it.phone, { externalId: it.id || null, role: "user", source: "client", text, voice, mediaId });
   if (!msg) return; // doublon
   const c = await findContact(it.phone);
   if (!db().settings.botEnabled || !c.botActive) return;
   await processReply(it.phone, msg.id);
+}
+
+/** Photo envoyée par le client : enregistrement puis reconnaissance (produit, texte visible...). */
+export async function handleImage(it) {
+  const caption = String(it.caption || "").trim();
+  const said = caption ? ` avec ce message : « ${caption} »` : "";
+  let buffer, mime, mediaId = it.storedMediaId || "";
+  try {
+    if (mediaId) {
+      const m = await getMedia(mediaId);
+      if (!m) throw new Error("Photo introuvable");
+      ({ mime } = m);
+      buffer = Buffer.from(m.data);
+    } else {
+      ({ buffer, mime } = await downloadMedia(it));
+      if (!String(mime).startsWith("image/")) mime = it.mime || "image/jpeg";
+      mediaId = crypto.randomBytes(16).toString("hex");
+      await saveMedia(mediaId, mime, buffer);
+    }
+  } catch (e) {
+    console.error("[photo]", e.message || e);
+    await updateContact(it.phone, { lastError: String(e.message || e) });
+    return { mediaId: "", text: `[Le client a envoyé une photo${said}, mais elle n'a pas pu être récupérée. Demande-lui poliment de décrire ou de nommer le produit.]` };
+  }
+  if (!db().settings.features.imageRecognition) {
+    return { mediaId, text: `[Le client a envoyé une photo${said}. La reconnaissance d'image est désactivée : demande-lui de préciser le produit qu'il cherche.]` };
+  }
+  try {
+    const description = await describeImage(buffer, mime, caption);
+    return { mediaId, text: `🖼️ [Photo envoyée par le client${said}]\nCe que montre la photo : ${description}` };
+  } catch (e) {
+    console.error("[photo]", e.message || e);
+    await updateContact(it.phone, { lastError: String(e.message || e) });
+    return { mediaId, text: `[Le client a envoyé une photo${said} qui n'a pas pu être analysée. Demande-lui poliment de préciser le produit.]` };
+  }
+}
+
+/** Photo envoyée depuis « Tester l'agent ». */
+async function processTestImage(job) {
+  const r = await handleImage({ phone: job.phone, storedMediaId: job.mediaId, caption: job.caption });
+  const msg = await addMessage(job.phone, { role: "user", source: "client", text: r.text, mediaId: r.mediaId });
+  if (msg) await processReply(job.phone, msg.id, { send: false });
+}
+
+/** Message que vous avez envoyé vous-même depuis votre téléphone : l'agent vous laisse la main. */
+async function processEcho(it) {
+  const text = String(it.text || "").trim() || "[Message envoyé depuis votre téléphone]";
+  if (await recentlySent(it.phone, text)) return; // c'est un message de l'agent ou de l'admin, déjà enregistré
+  await addMessage(it.phone, { externalId: it.id || null, role: "assistant", source: "admin", text });
+  await holdForHuman(it.phone, 0, { sent: true });
+}
+
+/** Vous avez repris la main si le dernier message envoyé au client vient de vous (pas de l'agent). */
+export function humanHasHand(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "assistant") return msgs[i].source === "admin";
+  return false;
+}
+
+/**
+ * Moment avant lequel l'agent ne doit pas répondre à ce client (0 = il peut répondre) :
+ * - vous êtes en train d'écrire dans l'admin (pause courte) ;
+ * - vous avez repris la main : il vous laisse X minutes pour répondre au dernier message du client.
+ */
+async function humanDeadline(phone, lastClientMsg) {
+  const t = db().settings.takeover || {};
+  if (!t.enabled) return 0;
+  const c = await findContact(phone);
+  let deadline = c?.humanUntil || 0;
+  if (c?.lastAdminAt && humanHasHand(await recentMessages(phone, 30))) deadline = Math.max(deadline, lastClientMsg.ts + (Number(t.pauseMinutes) || 10) * 60000);
+  return deadline > Date.now() ? deadline : 0;
 }
 
 function wantsVoice(contact) {
@@ -102,17 +182,34 @@ export async function deliver(phone, text, source) {
  * Répond au client. On attend quelques secondes pour regrouper les messages envoyés à la suite :
  * si un message plus récent arrive entre-temps, c'est sa propre tâche qui répondra.
  */
-export async function processReply(phone, afterId, { send = true } = {}) {
+export async function processReply(phone, afterId, { send = true, force = false } = {}) {
   if (send) await sleep(REPLY_DELAY_MS);
-  const last = (await recentMessages(phone, 1))[0];
-  if (!last || last.role !== "user") return { text: "" }; // déjà répondu
-  if (afterId && last.id !== afterId) return { text: "" }; // un message plus récent est arrivé
+  const started = Date.now();
+  for (;;) {
+    const last = (await recentMessages(phone, 1))[0];
+    if (!last || last.role !== "user") return { text: "" }; // déjà répondu (par l'agent ou par vous)
+    if (afterId && last.id !== afterId) return { text: "" }; // un message plus récent est arrivé
+    if (!send || force) break;
+    const deadline = await humanDeadline(phone, last);
+    if (!deadline) break;
+    // Vous avez la main : on attend. Si l'attente dépasse ce que permet la tâche, la tâche planifiée reprendra.
+    await holdForHuman(phone, deadline);
+    const wait = deadline - Date.now() + 1500;
+    if (Date.now() - started + wait > 13 * 60000) return { text: "", waiting: deadline };
+    await sleep(wait);
+  }
   if (!(await lockContact(phone))) return { text: "" }; // une réponse est déjà en cours
   try {
     const r = await generateReply(phone);
     if (r.text) {
-      if (send) await deliver(phone, r.text, "bot");
-      else await addMessage(phone, { role: "assistant", source: "bot", text: r.text });
+      if (send) {
+        // Vous avez commencé à écrire (ou répondu) pendant que l'agent préparait sa réponse : il s'arrête.
+        const last = (await recentMessages(phone, 1))[0];
+        if (!force && (last?.role !== "user" || (await humanDeadline(phone, last)))) return { text: "", cancelled: true };
+        await deliver(phone, r.text, "bot");
+      } else {
+        await addMessage(phone, { role: "assistant", source: "bot", text: r.text });
+      }
     }
     await updateContact(phone, { lastError: "" });
     return r;
@@ -134,6 +231,7 @@ export async function processFollowup(id) {
   const f = db().settings.followups;
   const contact = await findContact(fu.phone);
   if (!contact || !contact.botActive || contact.stage === "perdu") return updateFollowup(id, { status: "annulée", error: "agent en pause ou client perdu" });
+  if (contact.humanUntil > Date.now()) return updateFollowup(id, { status: "prévue" }); // vous êtes en train d'écrire à ce client
   if ((await sentFollowupCount(fu.phone)) >= (Number(f.maxPerClient) || 3)) return updateFollowup(id, { status: "annulée", error: "nombre maximum de relances atteint" });
   if (!(await lockContact(fu.phone))) return updateFollowup(id, { status: "prévue" }); // réessayé au prochain passage
   try {
@@ -152,6 +250,10 @@ export async function processFollowup(id) {
 export async function runCron() {
   const s = db().settings;
   await refreshStaleSources().catch((e) => console.error("[sites]", e.message || e));
+  // Reprise en main terminée sans réponse de votre part : l'agent répond au client.
+  if (s.botEnabled) {
+    for (const h of await claimExpiredHolds()) await trigger({ type: "reply", phone: h.phone, afterId: h.lastId });
+  }
   const f = s.followups;
   if (!f?.enabled || !s.botEnabled) return;
   const tz = s.timezone || "Africa/Kinshasa";

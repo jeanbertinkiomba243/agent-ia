@@ -1,19 +1,20 @@
 // Application web : webhooks WhatsApp, connexion et API de l'administration.
 // Utilisée par la fonction Netlify (netlify/functions/api.mjs) et par le serveur local (src/server.js).
+import crypto from "node:crypto";
 import express from "express";
 import cors from "cors";
 import { authRoutes, requireAdmin, ensureSessionSecret } from "./auth.js";
 import {
   db, load, save, updateSettings, cryptoId, getContact, findContact, updateContact, deleteContact, listContacts, addMessage,
   recentMessages, listOrders, setOrderStatus, listFollowups, updateFollowup, addFollowup, addKnowledge, listKnowledge,
-  updateKnowledge, deleteKnowledge, stats, getMedia, STAGES,
+  updateKnowledge, deleteKnowledge, stats, getMedia, saveMedia, STAGES, holdForHuman, releaseHuman, sql,
 } from "./db.js";
 import { PROVIDERS, aiConfig } from "./agent.js";
 import { addSource, fetchSource } from "./sources.js";
 import { addDocument } from "./documents.js";
 import { publicBase } from "./media.js";
 import { parseIncoming, sendText, verifyMetaSignature, verifyWhatixoSecret, whatsappConfig, normalizePhone } from "./whatsapp.js";
-import { trigger, internalKey, runJob } from "./jobs.js";
+import { trigger, internalKey, runJob, humanHasHand } from "./jobs.js";
 
 export const app = express();
 app.disable("x-powered-by");
@@ -141,7 +142,7 @@ app.get("/api/status", (req, res) => {
 
 app.get("/api/settings", (_req, res) => res.json(maskedSettings()));
 app.put("/api/settings", async (req, res) => {
-  const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta"];
+  const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "takeover", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta"];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
   await updateSettings(stripMasked(patch));
   res.json(maskedSettings());
@@ -226,10 +227,22 @@ app.get("/api/conversations/:phone", async (req, res) => {
   const c = await findContact(req.params.phone);
   if (!c) return res.sendStatus(404);
   if (c.unread) await updateContact(c.phone, { unread: 0 });
+  const messages = await recentMessages(c.phone, 300);
+  const t = db().settings.takeover || {};
+  const last = messages[messages.length - 1];
+  const humanMode = Boolean(t.enabled && c.lastAdminAt && humanHasHand(messages));
+  // Heure à laquelle l'agent répondra si vous ne répondez pas au dernier message du client.
+  let resumeAt = 0;
+  if (t.enabled && last?.role === "user" && c.botActive) {
+    resumeAt = Math.max(c.humanUntil > Date.now() ? c.humanUntil : 0, humanMode ? last.ts + (Number(t.pauseMinutes) || 10) * 60000 : 0);
+    if (resumeAt <= Date.now()) resumeAt = 0;
+  }
   res.json({
     ...c,
     unread: 0,
-    messages: await recentMessages(c.phone, 300),
+    humanMode,
+    resumeAt,
+    messages,
     orders: await listOrders(c.phone),
     followups: await listFollowups({ phone: c.phone }),
   });
@@ -259,6 +272,7 @@ app.post("/api/conversations/:phone/send", async (req, res) => {
   try {
     await sendText(phone, text);
     await addMessage(phone, { role: "assistant", source: "admin", text });
+    await holdForHuman(phone, 0, { sent: true }); // vous avez repris la main
     // Apprentissage : la réponse de l'administrateur à la dernière question du client est proposée comme connaissance.
     if (db().settings.features.learning) {
       const last = (await recentMessages(phone, 6)).filter((m) => m.role === "user").pop();
@@ -324,9 +338,18 @@ app.post("/api/test/chat", async (req, res) => {
     return res.json({ ok: true });
   }
   const text = String(req.body?.text || "").trim();
-  if (!text) return res.status(400).json({ error: "Message vide" });
+  const image = typeof req.body?.image === "string" && req.body.image.startsWith("data:image/") ? req.body.image : "";
+  if (!text && !image) return res.status(400).json({ error: "Message vide" });
   await getContact(phone, "Test administrateur");
   await updateContact(phone, { botActive: true, lastError: "" });
+  if (image) {
+    // Photo de test : enregistrée tout de suite, analysée en arrière-plan comme une photo reçue sur WhatsApp.
+    const [head, b64] = image.split(",");
+    const mediaId = crypto.randomBytes(16).toString("hex");
+    await saveMedia(mediaId, head.slice(5).split(";")[0], Buffer.from(b64 || "", "base64"));
+    await trigger({ type: "test-image", phone, mediaId, caption: text });
+    return res.json({ ok: true });
+  }
   const msg = await addMessage(phone, { role: "user", source: "client", text });
   await trigger({ type: "reply", phone, afterId: msg.id, test: true });
   res.json({ ok: true, id: msg.id });
@@ -337,6 +360,22 @@ app.get("/api/test/chat", async (_req, res) => {
 });
 
 // Tester l'envoi WhatsApp
+// Vous êtes en train d'écrire à ce client : l'agent attend.
+app.post("/api/conversations/:phone/typing", async (req, res) => {
+  const t = db().settings.takeover || {};
+  if (t.enabled) await holdForHuman(normalizePhone(req.params.phone), Date.now() + (Number(t.typingSeconds) || 90) * 1000);
+  res.json({ ok: true });
+});
+// Rendre la main à l'agent : il répond tout de suite si le client attend une réponse.
+app.post("/api/conversations/:phone/release", async (req, res) => {
+  const phone = normalizePhone(req.params.phone);
+  await releaseHuman(phone);
+  await sql`update contacts set last_admin_at = 0 where phone = ${phone}`;
+  const last = (await recentMessages(phone, 1))[0];
+  const c = await findContact(phone);
+  if (last?.role === "user" && c?.botActive && db().settings.botEnabled) await trigger({ type: "reply", phone, afterId: last.id, force: true });
+  res.json({ ok: true });
+});
 app.post("/api/test/send", async (req, res) => {
   try {
     await sendText(normalizePhone(req.body?.phone), String(req.body?.text || "Test de connexion de votre agent IA ✅"));

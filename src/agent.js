@@ -140,7 +140,7 @@ async function safeRun(name, input, ctx) {
 // ---------------------------------------------------------------------------
 // Consignes
 // ---------------------------------------------------------------------------
-function formatPrice(p) {
+export function formatPrice(p) {
   if (p.price === "" || p.price == null) return "prix sur demande";
   return `${p.price} ${p.currency || ""}`.trim();
 }
@@ -170,6 +170,7 @@ ${learned.length ? `\n# Réponses validées par la boutique (prioritaires)\n${le
 # Règles fixes
 ${language}
 - Les messages qui commencent par « 🎤 » sont des vocaux du client transcrits automatiquement : la transcription peut contenir de petites erreurs.
+- Les messages qui commencent par « 🖼️ » décrivent une photo envoyée par le client (le client ne voit pas cette description). Sers-t'en pour identifier le produit qu'il veut : si le produit correspond au catalogue, confirme-le avec son nom et son prix ; si c'est incertain, demande-lui de confirmer ; si rien ne correspond, propose le produit le plus proche. Ne dis jamais que tu « lis une description » : parle comme si tu avais vu la photo.
 - Tu écris des messages WhatsApp : courts, sans titres Markdown ni tableaux. Tu peux utiliser *gras* et des listes simples.
 - Ne vends que ce qui figure dans le catalogue, les réponses validées, les documents ou sur le site web. Ne promets jamais un prix, un délai ou une remise qui n'y figure pas.
 - Quand une commande est confirmée, appelle l'outil enregistrer_commande puis confirme au client le récapitulatif et le total.

@@ -192,3 +192,17 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .loader { display: inline-block; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 2s !important; } }
+
+/* Photos des clients */
+.msg-img { display: block; max-width: 100%; width: 240px; max-height: 320px; object-fit: cover; border-radius: 8px; margin-bottom: 4px; }
+.vision { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+.vision summary { cursor: pointer; display: flex; align-items: center; gap: 4px; list-style: none; font-weight: 600; }
+.vision summary svg { width: 14px; height: 14px; }
+.icon-btn { padding: 0; width: 46px; min-width: 46px; height: 46px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.icon-btn svg { width: 22px; height: 22px; }
+
+/* Bandeau « Vous avez la main » */
+.takeover { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: var(--brand-soft); color: var(--text, inherit); border-bottom: 1px solid var(--line); font-size: 14px; }
+.takeover > svg { width: 20px; height: 20px; flex: none; }
+.takeover span { flex: 1; }
+.takeover.hidden { display: none; }

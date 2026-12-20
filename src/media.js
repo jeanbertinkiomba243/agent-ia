@@ -19,8 +19,8 @@ export async function downloadMedia(item) {
     if (!info.ok) throw new Error(`Média introuvable (${info.status})`);
     const { url, mime_type } = await info.json();
     const res = await fetch(url, { headers: { Authorization: `Bearer ${m.accessToken}` } });
-    if (!res.ok) throw new Error(`Téléchargement du vocal impossible (${res.status})`);
-    return { buffer: Buffer.from(await res.arrayBuffer()), mime: mime_type || item.mime || "audio/ogg" };
+    if (!res.ok) throw new Error(`Téléchargement du fichier impossible (${res.status})`);
+    return { buffer: Buffer.from(await res.arrayBuffer()), mime: mime_type || item.mime || "application/octet-stream" };
   }
   if (item.mediaUrl) {
     if (item.mediaUrl.startsWith("data:")) {
@@ -31,11 +31,11 @@ export async function downloadMedia(item) {
     const headers = {};
     if (w.apiKey && w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
     const res = await fetch(item.mediaUrl, { headers, signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw new Error(`Téléchargement du vocal impossible (${res.status})`);
+    if (!res.ok) throw new Error(`Téléchargement du fichier impossible (${res.status})`);
     return { buffer: Buffer.from(await res.arrayBuffer()), mime: res.headers.get("content-type") || item.mime || "audio/ogg" };
   }
   if (item.mediaBase64) return { buffer: Buffer.from(item.mediaBase64, "base64"), mime: item.mime || "audio/ogg" };
-  throw new Error("Le message vocal ne contient pas de lien vers le fichier audio");
+  throw new Error("Le message ne contient pas de lien vers le fichier (vocal ou photo)");
 }
 
 const EXT = { "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "aac", "audio/amr": "amr", "audio/wav": "wav", "audio/webm": "webm" };

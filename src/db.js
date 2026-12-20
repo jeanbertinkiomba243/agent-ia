@@ -48,6 +48,13 @@ const defaults = () => ({
       useKnowledge: true, // réponses apprises et validées
       learning: true, // l'agent propose de nouvelles connaissances
       customerMemory: true, // fiche client + anciennes conversations
+      imageRecognition: true, // analyser les photos envoyées par les clients
+      visionProvider: "auto", // auto | claude | openai | gemini
+    },
+    takeover: {
+      enabled: true, // l'agent se met en pause quand vous écrivez au client
+      pauseMinutes: 10, // il reprend si vous ne répondez pas au client pendant ce temps
+      typingSeconds: 90, // pause courte pendant que vous tapez un message
     },
     followups: {
       enabled: true,
@@ -81,6 +88,7 @@ const defaults = () => ({
       namePath: "",
       idPath: "",
       audioUrlPath: "",
+      imageUrlPath: "",
     },
     meta: { accessToken: "", phoneNumberId: "", verifyToken: "", appSecret: "", graphVersion: "v23.0" },
   },
@@ -108,7 +116,19 @@ function deepMerge(base, extra) {
 const KV_KEYS = ["settings", "products", "sources", "documents", "lastWebhook", "passkeys", "sessionSecret"];
 
 /** Relit la configuration depuis la base (à appeler au début de chaque requête / tâche). */
+let migrated = null;
+/** Ajoute les colonnes des nouvelles versions (sans rien effacer). */
+function migrate() {
+  migrated ??= (async () => {
+    await sql`alter table contacts add column if not exists human_until bigint not null default 0`;
+    await sql`alter table contacts add column if not exists last_admin_at bigint not null default 0`;
+    await sql`alter table messages add column if not exists media_id text not null default ''`;
+  })().catch((e) => { migrated = null; throw e; });
+  return migrated;
+}
+
 export async function load() {
+  await migrate();
   const fresh = defaults();
   const rows = await sql`select key, value from kv`;
   for (const row of rows) {
@@ -151,6 +171,7 @@ const CONTACT_COLS = {
   name: "name", stage: "stage", summary: "summary", botActive: "bot_active", unread: "unread", needsHuman: "needs_human",
   lastError: "last_error", lastInboundVoice: "last_inbound_voice", lastProvider: "last_provider",
   lastClientAt: "last_client_at", lastReplyAt: "last_reply_at", updatedAt: "updated_at",
+  humanUntil: "human_until", lastAdminAt: "last_admin_at",
 };
 
 function rowToContact(r) {
@@ -159,6 +180,7 @@ function rowToContact(r) {
     phone: r.phone, name: r.name, stage: r.stage, summary: r.summary, botActive: r.bot_active, unread: r.unread,
     needsHuman: r.needs_human, lastError: r.last_error, lastInboundVoice: r.last_inbound_voice, lastProvider: r.last_provider,
     lastClientAt: r.last_client_at, lastReplyAt: r.last_reply_at, createdAt: r.created_at, updatedAt: r.updated_at,
+    humanUntil: r.human_until || 0, lastAdminAt: r.last_admin_at || 0,
   };
 }
 
@@ -221,8 +243,8 @@ export async function addMessage(phone, msg) {
   const ts = Date.now();
   await getContact(phone);
   const [row] = await sql`
-    insert into messages (phone, role, source, text, voice, external_id, ts)
-    values (${phone}, ${msg.role}, ${msg.source}, ${msg.text}, ${!!msg.voice}, ${msg.externalId || null}, ${ts})
+    insert into messages (phone, role, source, text, voice, external_id, media_id, ts)
+    values (${phone}, ${msg.role}, ${msg.source}, ${msg.text}, ${!!msg.voice}, ${msg.externalId || null}, ${msg.mediaId || ""}, ${ts})
     on conflict do nothing returning id`;
   if (!row) return null; // doublon
   if (msg.role === "user") {
@@ -236,7 +258,41 @@ export async function addMessage(phone, msg) {
   return { id: row.id, phone, ...msg, ts };
 }
 
-const rowToMessage = (r) => ({ id: r.id, role: r.role, source: r.source, text: r.text, voice: r.voice, ts: r.ts });
+const rowToMessage = (r) => ({ id: r.id, role: r.role, source: r.source, text: r.text, voice: r.voice, mediaId: r.media_id || "", ts: r.ts });
+
+/** Un message identique a-t-il été envoyé à ce client récemment (par l'agent ou depuis l'admin) ? */
+export async function recentlySent(phone, text, ms = 10 * 60 * 1000) {
+  const r = await sql`select 1 from messages where phone = ${phone} and role = 'assistant' and ts > ${Date.now() - ms} and trim(text) = ${String(text).trim()} limit 1`;
+  return r.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Reprise en main par l'administrateur
+// ---------------------------------------------------------------------------
+/** Met l'agent en pause pour ce client jusqu'à `until` (sans jamais raccourcir une pause plus longue). */
+export async function holdForHuman(phone, until, { sent = false } = {}) {
+  const now = Date.now();
+  if (sent) await sql`update contacts set human_until = greatest(human_until, ${until}), last_admin_at = ${now} where phone = ${phone}`;
+  else await sql`update contacts set human_until = greatest(human_until, ${until}) where phone = ${phone}`;
+}
+export async function releaseHuman(phone) {
+  await sql`update contacts set human_until = 0 where phone = ${phone}`;
+}
+/**
+ * Clients dont la pause est terminée et dont le dernier message vient du client (vous n'avez pas répondu).
+ * La pause est remise à zéro au passage, pour ne déclencher la réponse qu'une fois.
+ */
+export async function claimExpiredHolds(now = Date.now()) {
+  const rows = await sql`
+    update contacts c set human_until = 0
+    where c.human_until > 0 and c.human_until <= ${now} and c.bot_active
+      and (select role from messages m where m.phone = c.phone order by ts desc, id desc limit 1) = 'user'
+    returning c.phone,
+      (select id from messages m where m.phone = c.phone order by ts desc, id desc limit 1) as last_id`;
+  // Les autres pauses terminées (vous avez répondu) sont simplement effacées.
+  await sql`update contacts set human_until = 0 where human_until > 0 and human_until <= ${now}`;
+  return rows.map((r) => ({ phone: r.phone, lastId: r.last_id }));
+}
 
 export async function recentMessages(phone, limit = 40) {
   const rows = await sql`select * from (select * from messages where phone = ${phone} order by ts desc, id desc limit ${limit}) t order by ts, id`;
@@ -378,7 +434,9 @@ export async function deleteKnowledge(id) {
 // ---------------------------------------------------------------------------
 export async function saveMedia(id, mime, buffer) {
   await sql`insert into media (id, mime, data, created_at) values (${id}, ${mime}, ${buffer}, ${Date.now()})`;
-  await sql`delete from media where created_at < ${Date.now() - 7 * 24 * 3600 * 1000}`;
+  // Vocaux générés : 7 jours. Photos des clients : 60 jours.
+  const day = 24 * 3600 * 1000;
+  await sql`delete from media where (mime like 'audio/%' and created_at < ${Date.now() - 7 * day}) or created_at < ${Date.now() - 60 * day}`;
 }
 export async function getMedia(id) {
   const [r] = await sql`select mime, data from media where id = ${id}`;

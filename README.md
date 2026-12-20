@@ -14,7 +14,9 @@ Un agent commercial qui répond automatiquement à vos clients sur WhatsApp, pil
 - **Apprentissage** : les questions fréquentes et vos propres réponses deviennent des « connaissances » que vous validez, puis toutes les IA les utilisent.
 - **Suivi des ventes** : étapes (nouveau, intéressé, négociation, promesse, client, perdu), commandes, taux de conversion.
 - **Relances automatiques** : un client qui promet « vendredi » est relancé vendredi ; un client sans date précise est relancé après un délai réglable ; un client silencieux peut l'être aussi. Envoi seulement entre 8 h et 20 h, avec un maximum par client.
-- **Passe la main à un humain** quand il le faut ; vous pouvez écrire au client depuis l'administration.
+- **Reconnaît les produits sur les photos** envoyées par les clients : l'IA décrit la photo et cherche le produit correspondant dans votre catalogue (activable dans *Langues, vocaux, photos*).
+- **Reprise en main** : pendant que vous tapez un message dans l'administration, l'agent n'envoie rien. Dès que vous avez écrit au client, il vous laisse la main ; si le client écrit ensuite et que vous ne répondez pas dans le délai choisi (10 min par défaut), l'agent répond à votre place. Bouton « Rendre la main » dans chaque conversation.
+- **Passe la main à un humain** quand le client le demande.
 - **Connexion sécurisée** : seule votre adresse Gmail entre, avec Google, un code envoyé par e-mail ou l'empreinte / Face ID (passkey).
 
 Tout s'active ou se désactive depuis l'administration. Les **appels vocaux** en direct ne sont pas pris en charge.
@@ -75,7 +77,9 @@ Dans **Plus › Intelligence artificielle**, collez au moins une clé (Claude, C
 
 ## Bon à savoir
 - **Relances** : une tâche Netlify tourne toutes les 5 minutes et envoie les relances dues.
-- **Vocaux avec Whatixo** : la transcription n'est possible que si Whatixo transmet l'adresse du fichier audio dans le webhook.
+- **Vocaux et photos avec Whatixo** : ils ne sont traités que si Whatixo transmet l'adresse du fichier dans le webhook. Vous pouvez essayer la reconnaissance de photos dans *Tester l'agent* (bouton photo).
+- **Messages envoyés depuis votre téléphone** : ils ne mettent l'agent en pause que si votre fournisseur WhatsApp les transmet au webhook. Avec l'administration, ça marche toujours.
+- **Mise à jour de la base** : les nouvelles colonnes sont ajoutées automatiquement au démarrage, rien à refaire dans Supabase.
 - **Sécurité** : les clés collées dans l'administration sont stockées dans votre base Supabase et ne sont jamais réaffichées en entier.
 
 ## Développement local
