@@ -1,0 +1,198 @@
+// Connexion à WhatsApp : envoi et réception des messages.
+// Deux modes :
+//  - "whatixo" : fournisseur HTTP avec clé API (Whatixo ou équivalent). L'URL d'envoi, l'en-tête
+//                de la clé et le format du corps se règlent depuis la page administrateur.
+//  - "meta"    : API officielle WhatsApp Cloud de Meta.
+import crypto from "node:crypto";
+import { db } from "./db.js";
+
+const env = (k) => process.env[k] || "";
+
+export function whatsappConfig() {
+  const s = db().settings;
+  return {
+    provider: s.provider,
+    whatixo: {
+      ...s.whatixo,
+      apiKey: s.whatixo.apiKey || env("WHATIXO_API_KEY"),
+      sendUrl: s.whatixo.sendUrl || env("WHATIXO_SEND_URL"),
+      webhookSecret: s.whatixo.webhookSecret || env("WHATIXO_WEBHOOK_SECRET"),
+    },
+    meta: {
+      ...s.meta,
+      accessToken: s.meta.accessToken || env("WHATSAPP_TOKEN"),
+      phoneNumberId: s.meta.phoneNumberId || env("WHATSAPP_PHONE_NUMBER_ID"),
+      verifyToken: s.meta.verifyToken || env("WHATSAPP_VERIFY_TOKEN"),
+      appSecret: s.meta.appSecret || env("WHATSAPP_APP_SECRET"),
+    },
+  };
+}
+
+/** Numéro "propre" : chiffres uniquement (retire +, espaces, @c.us, @s.whatsapp.net...). */
+export function normalizePhone(v) {
+  return String(v ?? "").split("@")[0].replace(/[^\d]/g, "");
+}
+
+/** Découpe un long texte (WhatsApp limite à 4096 caractères). */
+export function splitText(text, max = 4000) {
+  const parts = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf("\n", max);
+    if (cut < max / 2) cut = rest.lastIndexOf(" ", max);
+    if (cut < max / 2) cut = max;
+    parts.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+function fillTemplate(template, vars) {
+  // Chaque valeur est échappée pour rester du JSON valide.
+  const out = template.replace(/\{\{(\w+)\}\}/g, (_, k) => JSON.stringify(String(vars[k] ?? "")).slice(1, -1));
+  return JSON.parse(out);
+}
+
+export async function sendText(phone, text) {
+  const cfg = whatsappConfig();
+  for (const part of splitText(text)) {
+    if (cfg.provider === "meta") await sendMeta(cfg.meta, phone, part);
+    else await sendWhatixo(cfg.whatixo, phone, part);
+  }
+}
+
+async function sendMeta(m, phone, text) {
+  if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré : jeton ou identifiant du numéro manquant");
+  const res = await fetch(`https://graph.facebook.com/${m.graphVersion || "v23.0"}/${m.phoneNumberId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${m.accessToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: phone, type: "text", text: { body: text, preview_url: true } }),
+  });
+  if (!res.ok) throw new Error(`Envoi WhatsApp (Meta) refusé : ${res.status} ${await res.text()}`);
+}
+
+async function sendWhatixo(w, phone, text) {
+  if (!w.apiKey || !w.sendUrl) throw new Error("Whatixo non configuré : clé API ou URL d'envoi manquante");
+  const body = fillTemplate(w.bodyTemplate || '{"to":"{{to}}","message":"{{message}}"}', { to: phone, message: text, apiKey: w.apiKey });
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
+  const res = await fetch(w.sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Envoi Whatixo refusé : ${res.status} ${await res.text()}`);
+}
+
+/** Envoie un vocal accessible publiquement à l'adresse audioUrl. */
+export async function sendAudio(phone, audioUrl) {
+  const cfg = whatsappConfig();
+  if (cfg.provider === "meta") {
+    const m = cfg.meta;
+    if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré");
+    const res = await fetch(`https://graph.facebook.com/${m.graphVersion || "v23.0"}/${m.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${m.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: phone, type: "audio", audio: { link: audioUrl } }),
+    });
+    if (!res.ok) throw new Error(`Envoi du vocal (Meta) refusé : ${res.status} ${await res.text()}`);
+    return;
+  }
+  const w = cfg.whatixo;
+  if (!w.apiKey || !w.audioSendUrl) throw new Error("Envoi de vocaux Whatixo non configuré (URL d'envoi audio manquante)");
+  const body = fillTemplate(w.audioBodyTemplate || '{"to":"{{to}}","audio":"{{audioUrl}}"}', { to: phone, audioUrl, apiKey: w.apiKey });
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
+  const res = await fetch(w.audioSendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Envoi du vocal Whatixo refusé : ${res.status} ${await res.text()}`);
+}
+
+// ---------- Réception ----------
+
+export function verifyMetaSignature(rawBody, header, appSecret) {
+  if (!appSecret) return true; // vérification désactivée tant que le secret n'est pas renseigné
+  if (!header || !rawBody) return false;
+  const expected = "sha256=" + crypto.createHmac("sha256", appSecret).update(rawBody).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(header));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function verifyWhatixoSecret(req, secret) {
+  if (!secret) return true;
+  const given = req.query.secret || req.get("x-webhook-secret") || "";
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(secret);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function getPath(obj, p) {
+  return p.split(".").reduce((o, k) => (o == null ? undefined : o[/^\d+$/.test(k) ? Number(k) : k]), obj);
+}
+
+function textOfMetaMessage(m) {
+  switch (m.type) {
+    case "text": return m.text?.body;
+    case "button": return m.button?.text;
+    case "interactive": return m.interactive?.button_reply?.title || m.interactive?.list_reply?.title;
+    case "image": return `[Le client a envoyé une image]${m.image?.caption ? " " + m.image.caption : ""}`;
+    case "audio": return "[Le client a envoyé un message vocal]";
+    case "video": return "[Le client a envoyé une vidéo]";
+    case "document": return "[Le client a envoyé un document]";
+    case "location": return `[Le client a partagé sa position : ${m.location?.latitude}, ${m.location?.longitude}]`;
+    default: return `[Message de type ${m.type}]`;
+  }
+}
+
+/** Renvoie la liste des messages entrants { id, phone, name, text } contenus dans le webhook. */
+export function parseIncoming(body, provider) {
+  if (!body || typeof body !== "object") return [];
+  // Format Meta (aussi utilisé par plusieurs fournisseurs basés sur l'API Cloud)
+  if (body.object === "whatsapp_business_account" || Array.isArray(body.entry)) {
+    const out = [];
+    for (const entry of body.entry || []) {
+      for (const change of entry.changes || []) {
+        const v = change.value || {};
+        const names = Object.fromEntries((v.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
+        for (const m of v.messages || []) {
+          const item = { id: m.id, phone: normalizePhone(m.from), name: names[m.from] || "", text: textOfMetaMessage(m) };
+          if (m.type === "audio" && m.audio?.id) Object.assign(item, { kind: "audio", mediaId: m.audio.id, mime: m.audio.mime_type });
+          out.push(item);
+        }
+      }
+    }
+    return out;
+  }
+  if (provider === "meta") return [];
+
+  // Fournisseur HTTP (Whatixo...) : chemins réglés dans l'administration, sinon détection automatique.
+  const w = db().settings.whatixo;
+  const items = Array.isArray(body.messages) ? body.messages : Array.isArray(body.data) ? body.data : [body.data && typeof body.data === "object" ? body.data : body];
+  const out = [];
+  for (const it of items) {
+    if (!it || typeof it !== "object") continue;
+    const src = { ...body, ...it };
+    if (src.fromMe === true || src.from_me === true || it.key?.fromMe === true) continue; // nos propres messages
+    const pick = (custom, candidates) => {
+      if (custom) return getPath(body, custom) ?? getPath(it, custom);
+      for (const c of candidates) {
+        const v = getPath(src, c);
+        if (v != null && v !== "" && typeof v !== "object") return v;
+      }
+      return undefined;
+    };
+    const phone = normalizePhone(pick(w.fromPath, ["from", "phone", "sender", "number", "wa_id", "chatId", "remoteJid", "key.remoteJid", "author", "contact.phone"]));
+    const text = pick(w.textPath, ["text.body", "text", "message.text", "message.conversation", "message.extendedTextMessage.text", "message", "body", "content", "msg"]);
+    const name = pick(w.namePath, ["name", "pushName", "senderName", "notifyName", "contact.name", "profile.name"]);
+    const id = pick(w.idPath, ["id", "messageId", "message_id", "key.id"]);
+    const type = String(pick("", ["type", "messageType", "message_type", "message.type", "media.type"]) || "").toLowerCase();
+    const audioUrl = pick(w.audioUrlPath, ["audio.url", "audio.link", "voice.url", "audioUrl", "audio_url", "mediaUrl", "media_url", "media.url", "media.link", "fileUrl", "file_url", "url"]);
+    const isAudio = ["audio", "ptt", "voice", "vocal"].includes(type) || Boolean(w.audioUrlPath && audioUrl) || Boolean(getPath(src, "message.audioMessage"));
+    const base = { id: id ? String(id) : "", phone, name: name ? String(name) : "" };
+    if (!phone) continue;
+    if (isAudio) {
+      const mime = pick("", ["audio.mime_type", "audio.mimetype", "mimetype", "mime_type", "mimeType", "media.mimetype"]);
+      out.push({ ...base, kind: "audio", mediaUrl: audioUrl ? String(audioUrl) : "", mediaBase64: pick("", ["audio.base64", "base64", "media.base64"]) || "", mime: mime ? String(mime) : "audio/ogg", text: "[Message vocal]" });
+    } else if (text != null && text !== "" && typeof text !== "object") {
+      out.push({ ...base, text: String(text) });
+    }
+  }
+  return out;
+}
