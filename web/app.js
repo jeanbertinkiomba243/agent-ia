@@ -185,12 +185,19 @@ function buildNav() {
   $("#nav").innerHTML = `
     <div class="brand"><img src="icon.svg" alt="">Agent IA</div>
     ${MAIN_NAV.map((k) => link(k)).join("")}
-    <a href="#/more" data-key="more" class="mobile-only">${icon("more")}<span>Plus</span></a>
-    <div class="sep desktop-only"></div>
-    ${MORE_PAGES.map((k) => link(k, "desktop-only")).join("")}
-    <div class="sep desktop-only"></div>
-    <a href="#/logout" class="desktop-only" data-key="logout">${icon("out")}<span>Se déconnecter</span></a>`;
+    <div class="sep"></div>
+    ${MORE_PAGES.map((k) => link(k)).join("")}
+    <div class="sep"></div>
+    <a href="#/logout" data-key="logout">${icon("out")}<span>Se déconnecter</span></a>`;
 }
+function setMenu(open) {
+  document.body.classList.toggle("nav-open", open);
+  $("#menu-btn").setAttribute("aria-expanded", String(open));
+}
+$("#menu-btn").onclick = () => setMenu(!document.body.classList.contains("nav-open"));
+$("#nav-backdrop").onclick = () => setMenu(false);
+$("#nav").addEventListener("click", (e) => { if (e.target.closest("a")) setMenu(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
 
 function route() {
   if (!token) return;
@@ -199,9 +206,9 @@ function route() {
   const page = PAGES[key] || PAGES.home;
   clearInterval(pollTimer);
   $("#page-title").textContent = page.title;
-  $("#back-btn").classList.toggle("hidden", !page.back);
+  $("#back-btn").classList.toggle("hidden", !page.back || page.back === "more");
   $("#back-btn").onclick = () => (location.hash = "#/" + page.back);
-  const active = MORE_PAGES.includes(key) && window.innerWidth < 900 ? "more" : key === "chat" ? "chats" : key;
+  const active = key === "chat" ? "chats" : key;
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.key === active));
   $("#view").innerHTML = '<div class="empty"><span class="loader"></span></div>';
   window.scrollTo(0, 0);

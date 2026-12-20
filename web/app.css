@@ -20,7 +20,7 @@
   --chat-bg: #ece7df;
   --radius: 16px;
   --shadow: 0 1px 2px rgba(16, 24, 20, .05), 0 4px 16px rgba(16, 24, 20, .05);
-  --nav-h: 64px;
+  --nav-h: 76px; /* place laissée en bas pour le badge « Powered by Netlify » */
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
 }
@@ -66,15 +66,22 @@ a { color: var(--brand); }
 .icon-btn svg, .nav svg { width: 22px; height: 22px; }
 main { padding: 16px 16px calc(var(--nav-h) + 24px + var(--safe-b)); max-width: 960px; margin: 0 auto; }
 
-.nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b); display: flex; background: var(--surface); border-top: 1px solid var(--line); }
-.nav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 600; position: relative; }
-.nav a.active { color: var(--brand); }
-.nav .dot { position: absolute; top: 8px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
-.nav .desktop-only, .nav .brand { display: none; }
+.nav { position: fixed; top: 0; bottom: 0; left: 0; z-index: 60; width: min(300px, 84vw); display: flex; flex-direction: column; gap: 2px; padding: calc(14px + env(safe-area-inset-top, 0px)) 12px calc(16px + var(--safe-b)); background: var(--surface); border-right: 1px solid var(--line); overflow-y: auto; transform: translateX(-105%); transition: transform .22s ease; box-shadow: 0 0 40px rgba(0,0,0,.25); }
+.nav-open .nav { transform: none; }
+.nav-backdrop { position: fixed; inset: 0; z-index: 55; background: rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.nav-open .nav-backdrop { opacity: 1; pointer-events: auto; }
+.nav .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 14px; font-weight: 800; font-size: 17px; color: var(--text); }
+.nav .brand img { width: 32px; height: 32px; }
+.nav a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px; text-decoration: none; color: var(--text); font-size: 15px; font-weight: 600; flex: none; }
+.nav a.active { background: var(--brand-soft); color: var(--brand-strong); }
+.nav .dot { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+.nav .sep { height: 1px; background: var(--line); margin: 8px 4px; flex: none; }
+#menu-btn { margin-left: -6px; }
 
 @media (min-width: 900px) {
   .shell { display: grid; grid-template-columns: 248px 1fr; }
-  .nav { position: sticky; top: 0; height: 100vh; flex-direction: column; justify-content: flex-start; padding: 16px 12px; gap: 2px; border-top: 0; border-right: 1px solid var(--line); overflow-y: auto; }
+  #menu-btn, .nav-backdrop { display: none; }
+  .nav { transform: none; box-shadow: none; width: auto; position: sticky; top: 0; height: 100vh; flex-direction: column; justify-content: flex-start; padding: 16px 12px; gap: 2px; border-top: 0; border-right: 1px solid var(--line); overflow-y: auto; }
   .nav .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 16px; font-weight: 800; font-size: 17px; color: var(--text); }
   .nav .brand img { width: 32px; height: 32px; }
   .nav a { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 12px; border-radius: 12px; font-size: 14.5px; color: var(--text); }
