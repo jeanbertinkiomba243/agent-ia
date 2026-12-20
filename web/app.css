@@ -192,3 +192,27 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .loader { display: inline-block; width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 2s !important; } }
+
+/* Photos des clients */
+.msg-img { display: block; max-width: 100%; width: 240px; max-height: 320px; object-fit: cover; border-radius: 8px; margin-bottom: 4px; }
+.vision { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+.vision summary { cursor: pointer; display: flex; align-items: center; gap: 4px; list-style: none; font-weight: 600; }
+.vision summary svg { width: 14px; height: 14px; }
+.icon-btn { padding: 0; width: 46px; min-width: 46px; height: 46px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.icon-btn svg { width: 22px; height: 22px; }
+
+/* Bandeau « Vous avez la main » */
+.takeover { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: var(--brand-soft); color: var(--text, inherit); border-bottom: 1px solid var(--line); font-size: 14px; }
+.takeover > svg { width: 20px; height: 20px; flex: none; }
+.takeover span { flex: 1; }
+.takeover.hidden { display: none; }
+
+/* Photos et vidéos des produits */
+.media-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.media-tile { position: relative; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; background: var(--line); }
+.media-tile img, .media-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-tile button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+.media-add { align-items: center; gap: 8px; }
+.media-add input { flex: 1 1 220px; }
+.media-add .btn svg { width: 16px; height: 16px; }
+.item .thumb { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; flex: none; }

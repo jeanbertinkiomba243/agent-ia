@@ -106,6 +106,33 @@ export async function sendAudio(phone, audioUrl) {
   if (!res.ok) throw new Error(`Envoi du vocal Whatixo refusé : ${res.status} ${await res.text()}`);
 }
 
+/** Envoie une photo ou une vidéo (lien public https) avec une légende facultative. */
+export async function sendMedia(phone, { type, url, caption = "" }) {
+  const cfg = whatsappConfig();
+  const kind = type === "video" ? "video" : "image";
+  if (cfg.provider === "meta") {
+    const m = cfg.meta;
+    if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré");
+    const res = await fetch(`https://graph.facebook.com/${m.graphVersion || "v23.0"}/${m.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${m.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: phone, type: kind, [kind]: { link: url, ...(caption ? { caption } : {}) } }),
+    });
+    if (!res.ok) throw new Error(`Envoi ${kind === "video" ? "de la vidéo" : "de la photo"} (Meta) refusé : ${res.status} ${await res.text()}`);
+    return;
+  }
+  const w = cfg.whatixo;
+  const sendUrl = w.mediaSendUrl || w.sendUrl;
+  if (!w.apiKey || !sendUrl) throw new Error("Whatixo non configuré (clé API ou URL d'envoi manquante)");
+  if (!w.deviceId && /\{\{deviceId\}\}/.test(w.mediaBodyTemplate || "")) throw new Error("Identifiant de l'appareil Whatixo (deviceId) manquant");
+  const template = w.mediaBodyTemplate || '{"deviceId": "{{deviceId}}", "to": "{{to}}", "type": "{{type}}", "mediaUrl": "{{mediaUrl}}", "text": "{{caption}}"}';
+  const body = fillTemplate(template, { to: phone, type: kind, mediaUrl: url, caption, apiKey: w.apiKey, deviceId: w.deviceId });
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
+  const res = await fetch(sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Envoi ${kind === "video" ? "de la vidéo" : "de la photo"} Whatixo refusé : ${res.status} ${await res.text()}`);
+}
+
 // ---------- Réception ----------
 
 export function verifyMetaSignature(rawBody, header, appSecret) {
@@ -156,7 +183,13 @@ export function parseIncoming(body, provider) {
         for (const m of v.messages || []) {
           const item = { id: m.id, phone: normalizePhone(m.from), name: names[m.from] || "", text: textOfMetaMessage(m) };
           if (m.type === "audio" && m.audio?.id) Object.assign(item, { kind: "audio", mediaId: m.audio.id, mime: m.audio.mime_type });
+          if (m.type === "image" && m.image?.id) Object.assign(item, { kind: "image", mediaId: m.image.id, mime: m.image.mime_type, caption: m.image.caption || "", text: "[Photo]" });
+          if (m.type === "sticker" || m.type === "video" || m.type === "document") item.text ||= `[${m.type}]`;
           out.push(item);
+        }
+        // Messages envoyés depuis l'application WhatsApp Business du téléphone (mode « coexistence »)
+        for (const m of v.message_echoes || []) {
+          out.push({ id: m.id, kind: "echo", phone: normalizePhone(m.to), name: "", text: textOfMetaMessage(m) });
         }
       }
     }
@@ -171,7 +204,7 @@ export function parseIncoming(body, provider) {
   for (const it of items) {
     if (!it || typeof it !== "object") continue;
     const src = { ...body, ...it };
-    if (src.fromMe === true || src.from_me === true || it.key?.fromMe === true) continue; // nos propres messages
+    const fromMe = src.fromMe === true || src.from_me === true || it.key?.fromMe === true || ["out", "outgoing", "sent"].includes(String(src.direction || "").toLowerCase());
     const pick = (custom, candidates) => {
       if (custom) return getPath(body, custom) ?? getPath(it, custom);
       for (const c of candidates) {
@@ -180,18 +213,29 @@ export function parseIncoming(body, provider) {
       }
       return undefined;
     };
-    const phone = normalizePhone(pick(w.fromPath, ["telephone", "téléphone", "from", "phone", "sender", "number", "wa_id", "chatId", "remoteJid", "key.remoteJid", "author", "contact.phone"]));
+    const phoneFields = ["telephone", "téléphone", "from", "phone", "sender", "number", "wa_id", "chatId", "remoteJid", "key.remoteJid", "author", "contact.phone"];
+    // Pour vos propres messages, le numéro du client est le destinataire.
+    const phone = normalizePhone(fromMe ? pick("", ["to", "recipient", "chatId", "remoteJid", "key.remoteJid", "telephone", "phone"]) : pick(w.fromPath, phoneFields));
     const text = pick(w.textPath, ["text.body", "text", "message.text", "message.conversation", "message.extendedTextMessage.text", "message", "body", "content", "msg"]);
     const name = pick(w.namePath, ["nom", "name", "pushName", "senderName", "notifyName", "contact.name", "profile.name"]);
     const id = pick(w.idPath, ["id", "messageId", "message_id", "key.id"]);
     const type = String(pick("", ["type", "messageType", "message_type", "message.type", "media.type"]) || "").toLowerCase();
-    const audioUrl = pick(w.audioUrlPath, ["audio.url", "audio.link", "voice.url", "audioUrl", "audio_url", "mediaUrl", "media_url", "media.url", "media.link", "fileUrl", "file_url", "url"]);
-    const isAudio = ["audio", "ptt", "voice", "vocal"].includes(type) || Boolean(w.audioUrlPath && audioUrl) || Boolean(getPath(src, "message.audioMessage"));
+    const mediaUrl = pick("", ["audio.url", "audio.link", "voice.url", "audioUrl", "audio_url", "image.url", "image.link", "imageUrl", "image_url", "photo", "mediaUrl", "media_url", "media.url", "media.link", "fileUrl", "file_url", "url"]);
+    const audioUrl = w.audioUrlPath ? pick(w.audioUrlPath, []) : mediaUrl;
+    const imageUrl = w.imageUrlPath ? pick(w.imageUrlPath, []) : mediaUrl;
+    const mime = String(pick("", ["audio.mime_type", "audio.mimetype", "image.mime_type", "image.mimetype", "mimetype", "mime_type", "mimeType", "media.mimetype"]) || "");
+    const isAudio = ["audio", "ptt", "voice", "vocal"].includes(type) || Boolean(w.audioUrlPath && audioUrl) || Boolean(getPath(src, "message.audioMessage")) || mime.startsWith("audio/");
+    const isImage = !isAudio && (["image", "photo", "imagemessage"].includes(type) || Boolean(w.imageUrlPath && imageUrl) || Boolean(getPath(src, "message.imageMessage")) || mime.startsWith("image/")
+      || (imageUrl && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(String(imageUrl))));
     const base = { id: id ? String(id) : "", phone, name: name ? String(name) : "" };
     if (!phone) continue;
-    if (isAudio) {
-      const mime = pick("", ["audio.mime_type", "audio.mimetype", "mimetype", "mime_type", "mimeType", "media.mimetype"]);
-      out.push({ ...base, kind: "audio", mediaUrl: audioUrl ? String(audioUrl) : "", mediaBase64: pick("", ["audio.base64", "base64", "media.base64"]) || "", mime: mime ? String(mime) : "audio/ogg", text: "[Message vocal]" });
+    if (fromMe) {
+      out.push({ ...base, kind: "echo", name: "", text: text != null && typeof text !== "object" ? String(text) : "" });
+    } else if (isAudio) {
+      out.push({ ...base, kind: "audio", mediaUrl: audioUrl ? String(audioUrl) : "", mediaBase64: pick("", ["audio.base64", "base64", "media.base64"]) || "", mime: mime || "audio/ogg", text: "[Message vocal]" });
+    } else if (isImage) {
+      const caption = pick("", ["caption", "image.caption", "message.imageMessage.caption", "media.caption"]) ?? (imageUrl && String(text) === String(imageUrl) ? "" : text);
+      out.push({ ...base, kind: "image", mediaUrl: imageUrl ? String(imageUrl) : "", mediaBase64: pick("", ["image.base64", "base64", "media.base64"]) || "", mime: mime || "image/jpeg", caption: caption != null && typeof caption !== "object" ? String(caption) : "", text: "[Photo]" });
     } else if (text != null && text !== "" && typeof text !== "object") {
       out.push({ ...base, text: String(text) });
     }

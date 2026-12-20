@@ -71,6 +71,15 @@ const ALL_TOOLS = [
     }),
   },
   {
+    name: "envoyer_photo_ou_video",
+    feature: "productMedia",
+    description: "Envoie au client la photo ou la vidéo d'un produit du catalogue (seulement les produits marqués « à envoyer »). Les fichiers partent juste après ton message texte.",
+    parameters: obj({
+      produit: { type: "string", description: "Nom exact du produit dans le catalogue" },
+      type: { type: "string", enum: ["photo", "video", "les_deux"], description: "photo, video, ou les_deux" },
+    }),
+  },
+  {
     name: "rechercher_historique",
     feature: "customerMemory",
     description: "Cherche dans les anciens messages de ce client (y compris ceux trop anciens pour apparaître dans la conversation). Utile si le client fait référence à un échange passé.",
@@ -120,6 +129,23 @@ async function runTool(name, input, ctx) {
     case "proposer_connaissance":
       await addKnowledge({ question: input.question, answer: input.reponse, origin: "agent", phone });
       return { ok: true, message: "Proposition envoyée à l'administrateur pour validation." };
+    case "envoyer_photo_ou_video": {
+      const q = String(input.produit || "").toLowerCase().trim();
+      const list = d.products.filter((x) => x.available !== false);
+      const p = list.find((x) => x.name.toLowerCase() === q) || list.find((x) => x.name.toLowerCase().includes(q) || (q && q.includes(x.name.toLowerCase())));
+      if (!p) return { ok: false, erreur: "Produit introuvable dans le catalogue" };
+      const want = input.type || "photo";
+      const files = [
+        ...(want === "video" ? [] : (p.images || []).map((url) => ({ type: "image", url }))),
+        ...(want === "photo" ? [] : (p.videos || []).slice(0, 1).map((url) => ({ type: "video", url }))),
+      ];
+      if (!files.length) return { ok: false, erreur: `Aucune ${want === "video" ? "vidéo" : "photo"} enregistrée pour ce produit` };
+      const room = 4 - ctx.media.length;
+      if (room <= 0) return { ok: false, erreur: "Déjà 4 fichiers dans cette réponse, c'est suffisant" };
+      const chosen = files.slice(0, room).map((m, i) => ({ ...m, caption: i === 0 ? `${p.name} · ${formatPrice(p)}` : "", product: p.name }));
+      ctx.media.push(...chosen);
+      return { ok: true, fichiers_envoyes: chosen.map((m) => (m.type === "video" ? "vidéo" : "photo")) };
+    }
     case "rechercher_historique": {
       const found = await searchMessages(phone, input.recherche);
       return { resultats: found.map((m) => `[${formatLocal(m.ts, tz)}] ${m.role === "user" ? "Client" : "Boutique"} : ${m.text}`) };
@@ -140,7 +166,7 @@ async function safeRun(name, input, ctx) {
 // ---------------------------------------------------------------------------
 // Consignes
 // ---------------------------------------------------------------------------
-function formatPrice(p) {
+export function formatPrice(p) {
   if (p.price === "" || p.price == null) return "prix sur demande";
   return `${p.price} ${p.currency || ""}`.trim();
 }
@@ -151,7 +177,10 @@ export async function buildSystemPrompt() {
   const f = settings.features || {};
   const catalog = f.useCatalog === false ? [] : products.filter((p) => p.available !== false);
   const lines = catalog.length
-    ? catalog.map((p) => `- ${p.name} : ${formatPrice(p)}${p.stock !== "" && p.stock != null ? ` (stock : ${p.stock})` : ""}${p.description ? `\n  ${p.description}` : ""}`).join("\n")
+    ? catalog.map((p) => {
+      const media = f.productMedia === false ? [] : [p.images?.length ? `${p.images.length} photo(s)` : "", p.videos?.length ? `${p.videos.length} vidéo(s)` : ""].filter(Boolean);
+      return `- ${p.name} : ${formatPrice(p)}${p.stock !== "" && p.stock != null ? ` (stock : ${p.stock})` : ""}${media.length ? ` [à envoyer : ${media.join(", ")}]` : ""}${p.link ? `\n  Lien : ${p.link}` : ""}${p.description ? `\n  ${p.description}` : ""}`;
+    }).join("\n")
     : "(Aucun produit saisi dans le catalogue.)";
   const web = f.useSources === false ? "" : sourcesForPrompt();
   const docs = f.useDocuments === false ? "" : documentsForPrompt();
@@ -170,7 +199,10 @@ ${learned.length ? `\n# Réponses validées par la boutique (prioritaires)\n${le
 # Règles fixes
 ${language}
 - Les messages qui commencent par « 🎤 » sont des vocaux du client transcrits automatiquement : la transcription peut contenir de petites erreurs.
-- Tu écris des messages WhatsApp : courts, sans titres Markdown ni tableaux. Tu peux utiliser *gras* et des listes simples.
+- Les messages qui commencent par « 🖼️ » décrivent une photo envoyée par le client (le client ne voit pas cette description). Sers-t'en pour identifier le produit qu'il veut : si le produit correspond au catalogue, confirme-le avec son nom et son prix ; si c'est incertain, demande-lui de confirmer ; si rien ne correspond, propose le produit le plus proche. Ne dis jamais que tu « lis une description » : parle comme si tu avais vu la photo.
+- Tu écris des messages WhatsApp : courts, sans titres Markdown ni tableaux. Tu peux utiliser *gras* et des listes simples.${f.splitMessages !== false ? `
+- Écris comme un vrai vendeur sur WhatsApp : plutôt que d'envoyer un long message, découpe ta réponse en 1 à 4 petits messages d'une ou deux phrases, séparés par une ligne vide. Chaque ligne vide crée un nouveau message. Une liste (de produits, de prix…) reste dans un seul message, sans ligne vide entre ses lignes. Ne fais pas plusieurs messages si une seule phrase suffit.` : ""}${f.productMedia !== false ? `
+- Quand le client veut voir un produit, demande une photo ou hésite, envoie-lui la photo ou la vidéo du produit avec l'outil envoyer_photo_ou_video (seulement pour les produits marqués « à envoyer »). Les photos partent juste après ton texte : annonce-les simplement (« Je vous envoie la photo »). Ne colle jamais les liens des photos ou vidéos dans ton texte ; tu peux donner le lien de la page du produit.` : ""}
 - Ne vends que ce qui figure dans le catalogue, les réponses validées, les documents ou sur le site web. Ne promets jamais un prix, un délai ou une remise qui n'y figure pas.
 - Quand une commande est confirmée, appelle l'outil enregistrer_commande puis confirme au client le récapitulatif et le total.
 - Tiens la fiche client à jour (outil mettre_a_jour_fiche_client) quand tu apprends quelque chose d'important ou que l'étape d'achat change.
@@ -211,7 +243,7 @@ function history(messages) {
   for (const m of messages) {
     const role = m.role === "user" ? "user" : "assistant";
     const last = out[out.length - 1];
-    if (last && last.role === role) last.content += `\n${m.text}`;
+    if (last && last.role === role) last.content += role === "assistant" ? `\n\n${m.text}` : `\n${m.text}`;
     else out.push({ role, content: m.text });
   }
   while (out.length && out[0].role !== "user") out.shift();
@@ -351,7 +383,7 @@ export async function generateReply(phone, { followup = null } = {}) {
     if (last && last.role === "user") last.content += `\n${note}`;
     else hist.push({ role: "user", content: note });
   }
-  if (!hist.length) return { text: "", provider: "", events: [] };
+  if (!hist.length) return { text: "", provider: "", events: [], media: [] };
   const system = [await buildSystemPrompt(), await buildClientContext(contact, followup)];
   const primary = PROVIDERS.includes(settings.aiProvider) ? settings.aiProvider : "claude";
   const order = [primary, ...(settings.aiFallback ? PROVIDERS.filter((p) => p !== primary) : [])];
@@ -362,11 +394,11 @@ export async function generateReply(phone, { followup = null } = {}) {
       if (p === primary) errors.push(`${PROVIDER_LABELS[p]} : clé API manquante`);
       continue;
     }
-    const ctx = { phone, events: [] };
+    const ctx = { phone, events: [], media: [] };
     try {
       const text = await ASK[p](cfg, system, hist, ctx);
       await updateContact(phone, { lastProvider: p });
-      return { text, provider: p, events: ctx.events };
+      return { text, provider: p, events: ctx.events, media: ctx.media };
     } catch (e) {
       errors.push(`${PROVIDER_LABELS[p]} : ${e.message || e}`);
       console.error(`[ia] ${p} a échoué :`, e.message || e);

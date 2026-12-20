@@ -86,6 +86,8 @@ const ICONS = {
   play: '<path d="M7 4l13 8-13 8z"/>',
   out: '<path d="M15 4h4v16h-4"/><path d="M10 8l-4 4 4 4M6 12h10"/>',
   send: '<path d="M4 12l16-8-6 16-2-6-8-2z"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/>',
+  hand: '<path d="M8 12V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-.5a6 6 0 0 1-4.6-2.2L3 16.5a1.6 1.6 0 0 1 2.4-2.1L8 16"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -182,13 +184,14 @@ const PAGES = {
   learning: { title: "Apprentissage", icon: "brain", render: renderLearning, back: "more", desc: "Questions fréquentes validées" },
   ai: { title: "Intelligence artificielle", icon: "spark", render: renderAI, back: "more", desc: "Claude, ChatGPT, Gemini" },
   whatsapp: { title: "WhatsApp", icon: "phone", render: renderWhatsApp, back: "more", desc: "Connexion Whatixo" },
-  voice: { title: "Langues et vocaux", icon: "mic", render: renderVoice, back: "more", desc: "Langues, vocaux, sources" },
+  voice: { title: "Langues, vocaux, photos", icon: "mic", render: renderVoice, back: "more", desc: "Langues, vocaux, photos, style d'écriture" },
+  takeover: { title: "Reprise en main", icon: "hand", render: renderTakeover, back: "more", desc: "Quand vous écrivez, l'agent attend" },
   "followup-settings": { title: "Réglages des relances", icon: "clock", render: renderFollowupSettings, back: "more", desc: "Quand et comment relancer" },
   security: { title: "Sécurité", icon: "lock", render: renderSecurity, back: "more", desc: "Empreinte, Face ID" },
   test: { title: "Tester l'agent", icon: "play", render: renderTest, back: "more", desc: "Discuter comme un client" },
 };
 const MAIN_NAV = ["home", "chats", "orders", "followups"];
-const MORE_PAGES = ["instructions", "products", "documents", "sources", "learning", "ai", "whatsapp", "voice", "followup-settings", "security", "test"];
+const MORE_PAGES = ["instructions", "products", "documents", "sources", "learning", "ai", "whatsapp", "voice", "takeover", "followup-settings", "security", "test"];
 
 function buildNav() {
   const link = (key, extraClass = "") => `<a href="#/${key}" data-key="${key}" class="${extraClass}">${icon(PAGES[key].icon)}<span>${PAGES[key].title}</span>${key === "chats" ? '<b class="dot hidden" id="nav-unread"></b>' : ""}${key === "orders" ? '<b class="dot hidden" id="nav-orders"></b>' : ""}</a>`;
@@ -328,8 +331,19 @@ function renderMessages(box, msgs, { pending = false } = {}) {
     lastDay = day;
     const who = m.role === "user" ? "" : m.source === "admin" ? "Vous · " : m.source === "relance" ? "Relance · " : "Agent · ";
     const cls = m.role === "user" ? "in" : "out" + (m.source === "admin" ? " admin" : "");
-    return `${sep}<div class="msg ${cls}">${m.voice ? "🔊 " : ""}${esc(m.text)}<small>${who}${fmtTime(m.ts)}</small></div>`;
-  }).join("") + (pending ? '<div class="typing">L\'agent écrit…</div>' : "") || '<div class="empty">Pas encore de messages.</div>';
+    let body = (m.voice ? "🔊 " : "") + esc(m.text);
+    if (m.mediaId && m.role !== "user") {
+      // Photo ou vidéo de produit envoyée par l'agent
+      const url = /^https?:/.test(m.mediaId) ? m.mediaId : `${API}/media/${m.mediaId}`;
+      body = (/^🎬/.test(m.text) ? `<video class="msg-img" src="${esc(url)}" controls preload="metadata"></video>` : `<a href="${esc(url)}" target="_blank" rel="noopener"><img class="msg-img" src="${esc(url)}" alt="" loading="lazy" onerror="this.remove()"></a>`) + `<div>${esc(m.text)}</div>`;
+    } else if (m.mediaId) {
+      // Photo du client : l'image, puis ce que l'IA y a reconnu.
+      const vision = m.text.replace(/^🖼️ \[Photo envoyée par le client[^\]]*\]\n?/, "").replace(/^Ce que montre la photo : /, "");
+      const caption = (m.text.match(/avec ce message : « (.*?) »/) || [])[1] || "";
+      body = `<a href="${API}/media/${esc(m.mediaId)}" target="_blank" rel="noopener"><img class="msg-img" src="${API}/media/${esc(m.mediaId)}" alt="Photo du client" loading="lazy"></a>${caption ? `<div>${esc(caption)}</div>` : ""}<details class="vision"><summary>${icon("spark")} Ce que l'agent voit</summary>${esc(vision)}</details>`;
+    }
+    return `${sep}<div class="msg ${cls}">${body}<small>${who}${fmtTime(m.ts)}</small></div>`;
+  }).join("") + (pending ? `<div class="typing">${pending === true ? "L'agent écrit…" : esc(pending)}</div>` : "") || '<div class="empty">Pas encore de messages.</div>';
   if (atBottom || !box.dataset.init) { box.scrollTop = box.scrollHeight; box.dataset.init = "1"; }
 }
 
@@ -344,6 +358,7 @@ async function renderChat(view, phone) {
         <button class="btn sm ghost" id="c-info" style="margin-left:auto">${icon("user")} Fiche</button>
       </div>
       <div class="sheet hidden" id="c-sheet"></div>
+      <div class="takeover hidden" id="c-hand"></div>
       <div class="messages" id="c-msgs"></div>
       <form class="composer" id="c-form">
         <textarea id="c-text" rows="1" placeholder="Écrire au client…" aria-label="Message"></textarea>
@@ -383,13 +398,31 @@ async function renderChat(view, phone) {
       location.hash = "#/chats";
     };
   };
+  // Bandeau « Vous avez la main »
+  const drawHand = () => {
+    const box = $("#c-hand");
+    const t = settings.takeover || {};
+    if (!t.enabled || !c.botActive || (!c.humanMode && !c.resumeAt)) { box.classList.add("hidden"); return; }
+    box.classList.remove("hidden");
+    const msg = c.resumeAt
+      ? `Le client attend une réponse. Sans réponse de votre part, l'agent répondra à <b>${fmtTime(c.resumeAt)}</b>.`
+      : `Vous avez la main. Si le client écrit, l'agent vous laisse <b>${t.pauseMinutes} min</b> pour répondre.`;
+    box.innerHTML = `${icon("hand")}<span>${msg}</span><button class="btn sm ghost" id="c-release">${c.resumeAt ? "L'agent répond maintenant" : "Rendre la main"}</button>`;
+    $("#c-release").onclick = (e) => busy(e.currentTarget, async () => {
+      await api(`/api/conversations/${encodeURIComponent(phone)}/release`, { method: "POST", body: {} });
+      toast("L'agent a repris la main ✓");
+      await refresh();
+    });
+  };
   const refresh = async (sheet = false) => {
     const fresh = await api("/api/conversations/" + encodeURIComponent(phone));
     c = fresh;
     renderMessages($("#c-msgs"), c.messages);
+    drawHand();
     if (sheet && !$("#c-sheet").classList.contains("hidden")) drawSheet();
   };
   renderMessages($("#c-msgs"), c.messages);
+  drawHand();
   $("#c-info").onclick = () => {
     const s = $("#c-sheet");
     s.classList.toggle("hidden");
@@ -398,7 +431,16 @@ async function renderChat(view, phone) {
   $("#c-stage").onchange = async (e) => { await api("/api/conversations/" + encodeURIComponent(phone), { method: "PATCH", body: { stage: e.target.value } }); toast("Étape mise à jour ✓"); };
   $("#c-bot").onchange = async (e) => { await api("/api/conversations/" + encodeURIComponent(phone), { method: "PATCH", body: { botActive: e.target.checked } }); toast(e.target.checked ? "L'agent reprend la conversation" : "Vous avez repris la main"); };
   const ta = $("#c-text");
-  ta.oninput = () => { ta.style.height = "46px"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+  // Pendant que vous tapez, l'agent attend (signal envoyé au plus toutes les 20 secondes).
+  let lastTyping = 0;
+  ta.oninput = () => {
+    ta.style.height = "46px";
+    ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+    if (ta.value.trim() && Date.now() - lastTyping > 20000) {
+      lastTyping = Date.now();
+      api(`/api/conversations/${encodeURIComponent(phone)}/typing`, { method: "POST", body: {} }).catch(() => {});
+    }
+  };
   ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && window.innerWidth >= 900) { e.preventDefault(); $("#c-form").requestSubmit(); } };
   $("#c-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -408,6 +450,7 @@ async function renderChat(view, phone) {
       await api(`/api/conversations/${encodeURIComponent(phone)}/send`, { method: "POST", body: { text } });
       ta.value = "";
       ta.oninput();
+      lastTyping = 0;
       await refresh();
     });
   };
@@ -462,6 +505,29 @@ async function renderFollowups(view) {
     <h3>Historique</h3>
     <div class="list">${done.length ? done.slice(0, 100).map(row).join("") : '<div class="empty">Aucune relance envoyée.</div>'}</div>`;
   $$("[data-cancel]", view).forEach((b) => (b.onclick = async () => { await api("/api/followups/" + b.dataset.cancel, { method: "PATCH", body: { status: "annulée" } }); toast("Relance annulée"); route(); }));
+}
+
+function renderTakeover(view) {
+  const t = settings.takeover || {};
+  view.innerHTML = `
+    <div class="card">
+      <label class="switch"><span>Reprise en main automatique<small>Quand vous écrivez à un client, l'agent vous laisse la conversation</small></span><input type="checkbox" id="h-enabled" ${t.enabled !== false ? "checked" : ""}></label>
+    </div>
+    <div class="card">
+      <h2>Comment ça marche</h2>
+      <p class="small">1. <b>Pendant que vous tapez</b> un message dans une conversation, l'agent n'envoie rien. S'il préparait une réponse, il l'abandonne.</p>
+      <p class="small">2. <b>Dès que vous avez envoyé un message</b> au client, l'agent vous laisse la main.</p>
+      <p class="small">3. <b>Quand le client écrit ensuite</b>, l'agent attend votre réponse. Si vous ne répondez pas dans le délai ci-dessous, il répond à votre place et reprend la conversation.</p>
+      <div class="row">
+        <div><label for="h-pause">Délai avant que l'agent réponde <span class="hint">(minutes)</span></label><input type="number" id="h-pause" min="1" max="1440" value="${t.pauseMinutes ?? 10}"></div>
+        <div><label for="h-typing">Pause pendant que vous tapez <span class="hint">(secondes)</span></label><input type="number" id="h-typing" min="15" max="600" value="${t.typingSeconds ?? 90}"></div>
+      </div>
+      <p class="small muted">Vous pouvez aussi rendre la main à tout moment depuis la conversation, ou couper l'agent pour un client avec l'interrupteur « Agent ». Les messages envoyés depuis votre téléphone comptent aussi, si votre fournisseur WhatsApp les transmet.</p>
+      <div class="actions"><button class="btn" id="h-save">Enregistrer</button></div>
+    </div>`;
+  $("#h-save").onclick = (e) => busy(e.currentTarget, () => saveSettings({
+    takeover: { enabled: $("#h-enabled").checked, pauseMinutes: Math.max(1, +$("#h-pause").value || 10), typingSeconds: Math.max(15, +$("#h-typing").value || 90) },
+  }));
 }
 
 async function renderFollowupSettings(view) {
@@ -533,15 +599,71 @@ async function renderProducts(view) {
       </div>
       <label for="p-desc">Description <span class="hint">(tailles, couleurs, arguments de vente)</span></label>
       <textarea id="p-desc"></textarea>
+      <label for="p-link">Lien de la page du produit <span class="hint">(facultatif)</span></label>
+      <input type="url" id="p-link" placeholder="https://maboutique.com/produit">
+      <label>Photos <span class="hint">(l'agent peut les envoyer au client)</span></label>
+      <div class="media-grid" id="p-images"></div>
+      <div class="row media-add">
+        <input type="url" id="p-image-url" placeholder="Coller le lien d'une photo">
+        <button class="btn sm ghost" id="p-image-add" type="button">Ajouter le lien</button>
+        <label class="btn sm ghost">${icon("image")} Choisir une photo<input type="file" id="p-image-file" accept="image/*" hidden></label>
+      </div>
+      <label>Vidéos courtes</label>
+      <div class="media-grid" id="p-videos"></div>
+      <div class="row media-add">
+        <input type="url" id="p-video-url" placeholder="Coller le lien d'une vidéo (.mp4)">
+        <button class="btn sm ghost" id="p-video-add" type="button">Ajouter le lien</button>
+        <label class="btn sm ghost">${icon("play")} Choisir une vidéo<input type="file" id="p-video-file" accept="video/mp4,video/*" hidden></label>
+      </div>
+      <p class="small muted">Vidéo envoyée depuis l'appareil : 4 Mo maximum (environ 20 à 30 secondes). Pour une vidéo plus longue, collez un lien direct vers le fichier .mp4.</p>
       <label class="switch"><span>Disponible à la vente</span><input type="checkbox" id="p-available" checked></label>
       <div class="actions"><button class="btn" id="p-save">Enregistrer</button><button class="btn ghost hidden" id="p-cancel">Annuler</button></div>
     </div>
     <div class="list">${list.length ? list.map((p) => `
       <div class="item" data-edit="${p.id}">
-        <div class="body"><div class="title">${esc(p.name)} ${p.available ? "" : '<span class="pill">masqué</span>'}</div><div class="sub">${esc(p.description)}</div></div>
+        ${p.images?.[0] ? `<img class="thumb" src="${esc(p.images[0])}" alt="" loading="lazy">` : ""}
+        <div class="body"><div class="title">${esc(p.name)} ${p.available ? "" : '<span class="pill">masqué</span>'}</div><div class="sub">${p.images?.length ? `📷 ${p.images.length} ` : ""}${p.videos?.length ? `🎬 ${p.videos.length} ` : ""}${esc(p.description)}</div></div>
         <div class="meta"><b style="color:var(--text);font-size:14px">${p.price === "" ? "Sur demande" : `${num(p.price)} ${esc(p.currency)}`}</b>${p.stock !== "" ? `<span>stock ${esc(p.stock)}</span>` : ""}</div>
       </div>`).join("") : '<div class="empty">Aucun produit. Vous pouvez aussi envoyer un PDF dans Documents.</div>'}</div>`;
+  let images = [], videos = [];
+  const drawMedia = () => {
+    const tile = (url, kind, i) => `<div class="media-tile">${kind === "v" ? `<video src="${esc(url)}" preload="metadata" muted></video>` : `<img src="${esc(url)}" alt="">`}<button type="button" data-rm="${kind}${i}" aria-label="Retirer">×</button></div>`;
+    $("#p-images").innerHTML = images.map((u, i) => tile(u, "i", i)).join("") || '<span class="small muted">Aucune photo</span>';
+    $("#p-videos").innerHTML = videos.map((u, i) => tile(u, "v", i)).join("") || '<span class="small muted">Aucune vidéo</span>';
+    $$("[data-rm]", view).forEach((b) => (b.onclick = () => {
+      const i = +b.dataset.rm.slice(1);
+      if (b.dataset.rm[0] === "v") videos = videos.filter((_, k) => k !== i);
+      else images = images.filter((_, k) => k !== i);
+      drawMedia();
+    }));
+  };
+  const addUrl = (input, kind, max) => {
+    const v = $(input).value.trim();
+    if (!/^https?:\/\//.test(v)) return toast("Collez un lien qui commence par https://", true);
+    const arr = kind === "v" ? videos : images;
+    if (arr.length >= max) return toast(`${max} maximum`, true);
+    arr.push(v);
+    $(input).value = "";
+    drawMedia();
+  };
+  $("#p-image-add").onclick = () => addUrl("#p-image-url", "i", 6);
+  $("#p-video-add").onclick = () => addUrl("#p-video-url", "v", 3);
+  const upload = async (file, kind, max) => {
+    const arr = kind === "v" ? videos : images;
+    if (arr.length >= max) throw new Error(`${max} maximum`);
+    const dataUrl = kind === "v" ? await readAsDataUrl(file) : await shrinkImage(file, 1600);
+    if (dataUrl.length > 5.7e6) throw new Error("Fichier trop lourd (4 Mo maximum). Collez plutôt un lien.");
+    const r = await api("/api/uploads", { method: "POST", body: { dataUrl } });
+    (kind === "v" ? videos : images).push(r.url);
+    drawMedia();
+  };
+  $("#p-image-file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) await upload(f, "i", 6).then(() => toast("Photo ajoutée ✓")).catch((err) => toast(err.message, true)); };
+  $("#p-video-file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { toast("Envoi de la vidéo…"); await upload(f, "v", 3).then(() => toast("Vidéo ajoutée ✓")).catch((err) => toast(err.message, true)); } };
   const fill = (p) => {
+    images = [...(p?.images || [])];
+    videos = [...(p?.videos || [])];
+    $("#p-link").value = p?.link || "";
+    drawMedia();
     $("#p-id").value = p?.id || ""; $("#p-name").value = p?.name || ""; $("#p-price").value = p?.price ?? ""; $("#p-currency").value = p?.currency || "";
     $("#p-stock").value = p?.stock ?? ""; $("#p-desc").value = p?.description || ""; $("#p-available").checked = p ? p.available : true;
     $("#p-title").textContent = p ? "Modifier le produit" : "Ajouter un produit";
@@ -555,9 +677,10 @@ async function renderProducts(view) {
   };
   $$("[data-edit]", view).forEach((el) => (el.onclick = () => fill(list.find((p) => p.id === el.dataset.edit))));
   $("#p-cancel").onclick = () => fill(null);
+  drawMedia();
   $("#p-save").onclick = (e) => busy(e.currentTarget, async () => {
     const id = $("#p-id").value;
-    const body = { name: $("#p-name").value, price: $("#p-price").value, currency: $("#p-currency").value, stock: $("#p-stock").value, description: $("#p-desc").value, available: $("#p-available").checked };
+    const body = { name: $("#p-name").value, price: $("#p-price").value, currency: $("#p-currency").value, stock: $("#p-stock").value, description: $("#p-desc").value, available: $("#p-available").checked, link: $("#p-link").value.trim(), images, videos };
     await api(id ? "/api/products/" + id : "/api/products", { method: id ? "PUT" : "POST", body });
     toast("Produit enregistré ✓");
     route();
@@ -752,12 +875,14 @@ async function renderWhatsApp(view) {
           <div class="row"><div><label for="w-header">En-tête de la clé</label><input type="text" id="w-header" value="${esc(w.authHeader)}"></div><div><label for="w-prefix">Préfixe</label><input type="text" id="w-prefix" value="${esc(w.authPrefix)}"></div></div>
           <label for="w-body">Corps (texte)</label><textarea id="w-body" class="mono" style="min-height:70px">${esc(w.bodyTemplate)}</textarea>
           <label for="w-audio-url">URL d'envoi des vocaux</label><input type="url" id="w-audio-url" value="${esc(w.audioSendUrl)}">
+          <label for="w-media-body">Corps (photo ou vidéo de produit)</label><textarea id="w-media-body" class="mono" style="min-height:70px">${esc(w.mediaBodyTemplate || "")}</textarea>
           <label for="w-audio-body">Corps (vocal)</label><textarea id="w-audio-body" class="mono" style="min-height:70px">${esc(w.audioBodyTemplate)}</textarea>
           <div class="row">
             <div><label for="w-from">Champ du numéro reçu</label><input type="text" id="w-from" value="${esc(w.fromPath)}" placeholder="auto"></div>
             <div><label for="w-text">Champ du texte reçu</label><input type="text" id="w-text" value="${esc(w.textPath)}" placeholder="auto"></div>
             <div><label for="w-name">Champ du nom reçu</label><input type="text" id="w-name" value="${esc(w.namePath)}" placeholder="auto"></div>
             <div><label for="w-audio">Champ du lien vocal reçu</label><input type="text" id="w-audio" value="${esc(w.audioUrlPath)}" placeholder="auto"></div>
+            <div><label for="w-image">Champ du lien photo reçu</label><input type="text" id="w-image" value="${esc(w.imageUrlPath || "")}" placeholder="auto"></div>
           </div>
         </details>
       </div>
@@ -798,15 +923,15 @@ async function renderWhatsApp(view) {
   $("#w-provider").onchange = (e) => { $("#w-whatixo").classList.toggle("hidden", e.target.value !== "whatixo"); $("#w-meta").classList.toggle("hidden", e.target.value !== "meta"); };
   $$("[data-copy]", view).forEach((b) => (b.onclick = () => { navigator.clipboard.writeText($("#" + b.dataset.copy).textContent); toast("Copié ✓"); }));
   $("#w-save").onclick = (e) => busy(e.currentTarget, async () => {
-    for (const id of ["#w-body", "#w-audio-body"]) {
+    for (const id of ["#w-body", "#w-audio-body", "#w-media-body"]) {
       try { JSON.parse($(id).value.replace(/\{\{\w+\}\}/g, "x")); } catch { throw new Error("Le corps de la requête n'est pas un JSON valide"); }
     }
     await saveSettings({
       provider: $("#w-provider").value,
       whatixo: {
         apiKey: $("#w-key").value.trim(), deviceId: $("#w-device").value.trim(), sendUrl: $("#w-url").value.trim(), authHeader: $("#w-header").value.trim(), authPrefix: $("#w-prefix").value,
-        bodyTemplate: $("#w-body").value, audioSendUrl: $("#w-audio-url").value.trim(), audioBodyTemplate: $("#w-audio-body").value, webhookSecret: $("#w-secret").value.trim(),
-        fromPath: $("#w-from").value.trim(), textPath: $("#w-text").value.trim(), namePath: $("#w-name").value.trim(), audioUrlPath: $("#w-audio").value.trim(),
+        bodyTemplate: $("#w-body").value, audioSendUrl: $("#w-audio-url").value.trim(), audioBodyTemplate: $("#w-audio-body").value, mediaBodyTemplate: $("#w-media-body").value, webhookSecret: $("#w-secret").value.trim(),
+        fromPath: $("#w-from").value.trim(), textPath: $("#w-text").value.trim(), namePath: $("#w-name").value.trim(), audioUrlPath: $("#w-audio").value.trim(), imageUrlPath: $("#w-image").value.trim(),
       },
       meta: { accessToken: $("#m-token").value.trim(), phoneNumberId: $("#m-phone").value.trim(), verifyToken: $("#m-verify").value.trim(), appSecret: $("#m-secret").value.trim() },
     });
@@ -834,6 +959,19 @@ function renderVoice(view) {
         <div><label for="v-tprov">Service</label><select id="v-tprov">${[["auto", "Automatique"], ["openai", "OpenAI"], ["gemini", "Gemini"]].map(([v, l]) => `<option value="${v}" ${f.transcriptionProvider === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div><label for="v-tmodel">Modèle OpenAI</label><input type="text" id="v-tmodel" value="${esc(f.transcriptionModel)}"></div>
       </div>
+    </div>
+    <div class="card">
+      <h2>Photos reçues</h2>
+      ${sw("v-images", "Reconnaître les produits sur les photos", "L'IA décrit la photo et cherche le produit dans votre catalogue", f.imageRecognition !== false)}
+      <label for="v-vision">IA qui analyse les photos</label>
+      <select id="v-vision">${[["auto", "La même que pour les réponses"], ["claude", "Claude"], ["openai", "ChatGPT"], ["gemini", "Gemini"]].map(([v, l]) => `<option value="${v}" ${(f.visionProvider || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <p class="small muted">Si l'IA choisie échoue, une autre IA configurée prend le relais. Essayez dans « Tester l'agent » avec le bouton photo.</p>
+    </div>
+    <div class="card">
+      <h2>Façon d'écrire</h2>
+      ${sw("v-split", "Plusieurs petits messages", "Comme un humain, au lieu d'un long message", f.splitMessages !== false)}
+      ${sw("v-pause", "Pause entre les messages", "Le temps « d'écrire » chaque message (1 à 6 secondes)", f.typingPause !== false)}
+      ${sw("v-pmedia", "Envoyer les photos et vidéos des produits", "Ajoutées dans Plus › Produits", f.productMedia !== false)}
     </div>
     <div class="card">
       <h2>Réponses vocales</h2>
@@ -866,6 +1004,8 @@ function renderVoice(view) {
       voiceReplies: $("#v-replies").value, ttsModel: $("#v-tts").value.trim(), ttsVoice: $("#v-voice").value.trim() || "alloy",
       useCatalog: $("#v-catalog").checked, useDocuments: $("#v-docs").checked, useSources: $("#v-sources").checked,
       useKnowledge: $("#v-knowledge").checked, learning: $("#v-learning").checked, customerMemory: $("#v-memory").checked,
+      imageRecognition: $("#v-images").checked, visionProvider: $("#v-vision").value,
+      splitMessages: $("#v-split").checked, typingPause: $("#v-pause").checked, productMedia: $("#v-pmedia").checked,
     },
   }));
 }
@@ -902,12 +1042,41 @@ async function renderSecurity(view) {
 // ---------------------------------------------------------------------------
 // Tester l'agent
 // ---------------------------------------------------------------------------
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:video\/[^;]*;/, (m) => (/mp4|quicktime|3gpp/.test(m) ? m : "data:video/mp4;")));
+    r.onerror = () => reject(new Error("Impossible de lire ce fichier"));
+    r.readAsDataURL(file);
+  });
+}
+
+/** Réduit une photo (1600 px maximum, JPEG) avant l'envoi. */
+function shrinkImage(file, max = 1600) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Impossible de lire cette photo")); };
+    img.src = url;
+  });
+}
+
 async function renderTest(view) {
   view.innerHTML = `
     <div class="chat-page">
       <div class="chat-tools"><span class="small muted" id="t-status">Vous êtes le client. Rien n'est envoyé sur WhatsApp.</span><button class="btn sm ghost" id="t-reset" style="margin-left:auto">Recommencer</button></div>
       <div class="messages" id="t-msgs"></div>
       <form class="composer" id="t-form">
+        <label class="btn ghost icon-btn" title="Envoyer une photo" aria-label="Envoyer une photo">${icon("image")}<input type="file" id="t-photo" accept="image/*" hidden></label>
         <textarea id="t-input" rows="1" placeholder="Bonjour, je cherche…" aria-label="Message"></textarea>
         <button class="btn" type="submit" aria-label="Envoyer">${icon("send")}</button>
       </form>
@@ -917,7 +1086,7 @@ async function renderTest(view) {
     const r = await api("/api/test/chat");
     const last = r.messages[r.messages.length - 1];
     if (waiting && (last?.role === "assistant" || r.error)) waiting = false;
-    renderMessages($("#t-msgs"), r.messages, { pending: waiting });
+    renderMessages($("#t-msgs"), r.messages, { pending: waiting && (waiting === "photo" && last?.role !== "user" ? "Analyse de la photo…" : true) });
     $("#t-status").textContent = r.error ? "Erreur : " + r.error : r.provider && !waiting ? `Réponse de ${LABELS[r.provider] || r.provider}` : "Vous êtes le client. Rien n'est envoyé sur WhatsApp.";
   };
   $("#t-form").onsubmit = async (e) => {
@@ -928,6 +1097,22 @@ async function renderTest(view) {
     waiting = true;
     try {
       await api("/api/test/chat", { method: "POST", body: { text } });
+    } catch (err) {
+      waiting = false;
+      toast(err.message, true);
+    }
+    await draw();
+  };
+  $("#t-photo").onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const image = await shrinkImage(file);
+      const text = $("#t-input").value.trim();
+      $("#t-input").value = "";
+      waiting = "photo";
+      await api("/api/test/chat", { method: "POST", body: { image, text } });
     } catch (err) {
       waiting = false;
       toast(err.message, true);
