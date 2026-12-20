@@ -417,7 +417,9 @@ app.post("/api/conversations/:phone/release", async (req, res) => {
 });
 app.post("/api/test/send", async (req, res) => {
   try {
-    await sendText(normalizePhone(req.body?.phone), String(req.body?.text || "Test de connexion de votre agent IA ✅"));
+    const phone = normalizePhone(req.body?.phone);
+    if (!phone || phone.length < 8) return res.status(400).json({ error: "Entrez le numéro de test (indicatif pays compris, sans +), par exemple 243812345678." });
+    await sendText(phone, String(req.body?.text || "Test de connexion de votre agent IA ✅"));
     res.json({ ok: true });
   } catch (e) {
     res.status(502).json({ error: e.message });

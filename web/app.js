@@ -857,6 +857,7 @@ async function renderWhatsApp(view) {
       <label for="w-provider" style="margin-top:0">Fournisseur</label>
       <select id="w-provider"><option value="whatixo" ${settings.provider === "whatixo" ? "selected" : ""}>Whatixo (clé API)</option><option value="meta" ${settings.provider === "meta" ? "selected" : ""}>API officielle WhatsApp (Meta)</option></select>
       <p class="small" style="margin-bottom:0">${status.ready.whatsapp ? '<span class="pill green">Envoi configuré</span>' : '<span class="pill orange">Envoi à configurer</span>'} ${status.lastWebhook ? `<span class="pill green">Dernier message reçu : ${fmtDate(status.lastWebhook.at)}</span>` : '<span class="pill">Aucun message reçu</span>'}</p>
+      ${status.lastWebhook ? `<details class="small" style="margin-top:8px"><summary>Contenu du dernier message reçu</summary><pre style="white-space:pre-wrap;word-break:break-all;margin:8px 0 0">${esc(JSON.stringify(status.lastWebhook.body, null, 2).slice(0, 2000))}</pre></details>` : ""}
     </div>
     <div id="w-whatixo" class="${settings.provider === "whatixo" ? "" : "hidden"}">
       <div class="card">
