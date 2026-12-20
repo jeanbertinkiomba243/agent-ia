@@ -28,7 +28,7 @@ export async function addDocument({ name, mime, contentBase64, text }) {
     createdAt: Date.now(),
   };
   db().documents.push(doc);
-  save();
+  await save("documents");
   return doc;
 }
 

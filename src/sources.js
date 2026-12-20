@@ -30,7 +30,7 @@ export async function fetchSource(src) {
     const res = await fetch(src.url, {
       headers: { "User-Agent": "AgentIA-WhatsApp/1.0", Accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.5" },
       redirect: "follow",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const type = res.headers.get("content-type") || "";
@@ -44,7 +44,7 @@ export async function fetchSource(src) {
     src.error = String(e.message || e);
   }
   src.fetchedAt = Date.now();
-  save();
+  await save("sources");
   return src;
 }
 
@@ -53,7 +53,6 @@ export async function addSource(url) {
   if (!/^https?:$/.test(u.protocol)) throw new Error("Seuls les liens http(s) sont acceptés");
   const src = { id: cryptoId(), url: u.toString(), title: "", text: "", error: "", fetchedAt: 0 };
   db().sources.push(src);
-  save();
   return fetchSource(src);
 }
 
@@ -63,10 +62,7 @@ export function sourcesForPrompt() {
   return list.map((s) => `## ${s.title || s.url}\nLien : ${s.url}\n${s.text}`).join("\n\n");
 }
 
-export function startAutoRefresh() {
-  const tick = () => {
-    for (const s of db().sources || []) if (Date.now() - (s.fetchedAt || 0) > REFRESH_MS) fetchSource(s);
-  };
-  tick();
-  setInterval(tick, 3600 * 1000).unref();
+/** Relit les pages lues il y a plus de 24 heures (appelé par la tâche planifiée). */
+export async function refreshStaleSources() {
+  for (const s of db().sources || []) if (Date.now() - (s.fetchedAt || 0) > REFRESH_MS) await fetchSource(s);
 }

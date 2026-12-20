@@ -1,0 +1,10 @@
+{
+  "name": "Agent IA WhatsApp",
+  "short_name": "Agent IA",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f7f6",
+  "theme_color": "#0f7a52",
+  "lang": "fr",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

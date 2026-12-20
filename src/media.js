@@ -1,13 +1,13 @@
 // Messages vocaux : téléchargement, transcription (OpenAI ou Gemini) et synthèse vocale (OpenAI).
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
-import { db, DATA_PATH } from "./db.js";
+import { db, saveMedia } from "./db.js";
 import { aiConfig } from "./agent.js";
 import { whatsappConfig } from "./whatsapp.js";
 
-export const MEDIA_DIR = path.join(DATA_PATH, "media");
-fs.mkdirSync(MEDIA_DIR, { recursive: true });
+/** Adresse publique du site (réglage, sinon fournie par Netlify). */
+export function publicBase() {
+  return (db().settings.publicUrl || process.env.PUBLIC_URL || process.env.URL || "").replace(/\/+$/, "");
+}
 
 /** Télécharge le fichier audio d'un message entrant. */
 export async function downloadMedia(item) {
@@ -97,7 +97,7 @@ export async function transcribe(buffer, mime) {
 /** Transforme un texte en vocal (OGG/Opus, le format des vocaux WhatsApp) et renvoie son adresse publique. */
 export async function synthesize(text) {
   const { settings } = db();
-  const base = (settings.publicUrl || process.env.PUBLIC_URL || "").replace(/\/+$/, "");
+  const base = publicBase();
   if (!base) throw new Error("Adresse publique du serveur non renseignée (nécessaire pour envoyer des vocaux)");
   const cfg = aiConfig("openai");
   if (!cfg.apiKey) throw new Error("Les réponses vocales nécessitent une clé OpenAI");
@@ -113,16 +113,7 @@ export async function synthesize(text) {
     signal: AbortSignal.timeout(120000),
   });
   if (!res.ok) throw new Error(`Synthèse vocale OpenAI ${res.status} : ${await res.text()}`);
-  const file = `${crypto.randomBytes(16).toString("hex")}.ogg`;
-  fs.writeFileSync(path.join(MEDIA_DIR, file), Buffer.from(await res.arrayBuffer()));
-  cleanupOldMedia();
-  return `${base}/media/${file}`;
-}
-
-function cleanupOldMedia() {
-  const limit = Date.now() - 7 * 24 * 3600 * 1000;
-  for (const f of fs.readdirSync(MEDIA_DIR)) {
-    const p = path.join(MEDIA_DIR, f);
-    try { if (fs.statSync(p).mtimeMs < limit) fs.unlinkSync(p); } catch { /* ignoré */ }
-  }
+  const id = crypto.randomBytes(16).toString("hex");
+  await saveMedia(id, "audio/ogg", Buffer.from(await res.arrayBuffer()));
+  return `${base}/media/${id}.ogg`;
 }

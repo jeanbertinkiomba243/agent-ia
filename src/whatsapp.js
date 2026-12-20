@@ -15,6 +15,7 @@ export function whatsappConfig() {
     whatixo: {
       ...s.whatixo,
       apiKey: s.whatixo.apiKey || env("WHATIXO_API_KEY"),
+      deviceId: s.whatixo.deviceId || env("WHATIXO_DEVICE_ID"),
       sendUrl: s.whatixo.sendUrl || env("WHATIXO_SEND_URL"),
       webhookSecret: s.whatixo.webhookSecret || env("WHATIXO_WEBHOOK_SECRET"),
     },
@@ -74,7 +75,8 @@ async function sendMeta(m, phone, text) {
 
 async function sendWhatixo(w, phone, text) {
   if (!w.apiKey || !w.sendUrl) throw new Error("Whatixo non configuré : clé API ou URL d'envoi manquante");
-  const body = fillTemplate(w.bodyTemplate || '{"to":"{{to}}","message":"{{message}}"}', { to: phone, message: text, apiKey: w.apiKey });
+  if (w.bodyTemplate.includes("{{deviceId}}") && !w.deviceId) throw new Error("Whatixo non configuré : identifiant du numéro (deviceId) manquant");
+  const body = fillTemplate(w.bodyTemplate || '{"deviceId":"{{deviceId}}","to":"{{to}}","text":"{{message}}"}', { to: phone, message: text, apiKey: w.apiKey, deviceId: w.deviceId });
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
   const res = await fetch(w.sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
@@ -97,7 +99,7 @@ export async function sendAudio(phone, audioUrl) {
   }
   const w = cfg.whatixo;
   if (!w.apiKey || !w.audioSendUrl) throw new Error("Envoi de vocaux Whatixo non configuré (URL d'envoi audio manquante)");
-  const body = fillTemplate(w.audioBodyTemplate || '{"to":"{{to}}","audio":"{{audioUrl}}"}', { to: phone, audioUrl, apiKey: w.apiKey });
+  const body = fillTemplate(w.audioBodyTemplate || '{"to":"{{to}}","audio":"{{audioUrl}}"}', { to: phone, audioUrl, apiKey: w.apiKey, deviceId: w.deviceId });
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
   const res = await fetch(w.audioSendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
@@ -117,7 +119,7 @@ export function verifyMetaSignature(rawBody, header, appSecret) {
 
 export function verifyWhatixoSecret(req, secret) {
   if (!secret) return true;
-  const given = req.query.secret || req.get("x-webhook-secret") || "";
+  const given = req.query.secret || req.get("x-hook-token") || req.get("x-webhook-secret") || "";
   const a = Buffer.from(String(given));
   const b = Buffer.from(secret);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -178,9 +180,9 @@ export function parseIncoming(body, provider) {
       }
       return undefined;
     };
-    const phone = normalizePhone(pick(w.fromPath, ["from", "phone", "sender", "number", "wa_id", "chatId", "remoteJid", "key.remoteJid", "author", "contact.phone"]));
+    const phone = normalizePhone(pick(w.fromPath, ["telephone", "téléphone", "from", "phone", "sender", "number", "wa_id", "chatId", "remoteJid", "key.remoteJid", "author", "contact.phone"]));
     const text = pick(w.textPath, ["text.body", "text", "message.text", "message.conversation", "message.extendedTextMessage.text", "message", "body", "content", "msg"]);
-    const name = pick(w.namePath, ["name", "pushName", "senderName", "notifyName", "contact.name", "profile.name"]);
+    const name = pick(w.namePath, ["nom", "name", "pushName", "senderName", "notifyName", "contact.name", "profile.name"]);
     const id = pick(w.idPath, ["id", "messageId", "message_id", "key.id"]);
     const type = String(pick("", ["type", "messageType", "message_type", "message.type", "media.type"]) || "").toLowerCase();
     const audioUrl = pick(w.audioUrlPath, ["audio.url", "audio.link", "voice.url", "audioUrl", "audio_url", "mediaUrl", "media_url", "media.url", "media.link", "fileUrl", "file_url", "url"]);

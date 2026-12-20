@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f7a52">
+<meta name="robots" content="noindex, nofollow">
+<title>Agent IA WhatsApp</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- Connexion -->
+<div id="login" class="login hidden">
+  <div class="login-card">
+    <img src="icon.svg" alt="">
+    <h1>Agent IA</h1>
+    <p class="muted">Administration de votre agent de ventes WhatsApp</p>
+    <div class="stack">
+      <div id="google-btn"></div>
+      <button class="btn block ghost hidden" id="passkey-login">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 11c0 3-1 6-3 8"/><path d="M8 5.5A7 7 0 0 1 19 11c0 2-.3 4-1 6"/><path d="M5 9a7 7 0 0 1 1-2.5"/><path d="M15 11c0 2.5-.5 5-1.5 7"/><path d="M5 13c0 1.5-.3 3-1 4"/><path d="M9 11a3 3 0 0 1 6 0"/></svg>
+        Empreinte ou Face ID
+      </button>
+      <div class="divider">ou recevoir un code par e-mail</div>
+      <form id="email-form">
+        <input type="email" id="login-email" placeholder="Votre adresse Gmail" autocomplete="email" required>
+        <button class="btn block" style="margin-top:10px" type="submit">Recevoir un code</button>
+      </form>
+      <form id="code-form" class="hidden">
+        <p class="small muted" style="margin:0 0 8px">Entrez le code à 6 chiffres reçu par e-mail.</p>
+        <input type="text" id="login-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+        <button class="btn block" style="margin-top:10px" type="submit">Se connecter</button>
+        <button class="btn block ghost" style="margin-top:8px" type="button" id="code-back">Changer d'adresse</button>
+      </form>
+      <p id="login-error" class="ko small" role="alert"></p>
+    </div>
+  </div>
+</div>
+
+<!-- Application -->
+<div id="shell" class="shell hidden">
+  <nav class="nav" id="nav"></nav>
+  <div>
+    <header class="topbar">
+      <button class="icon-btn hidden" id="back-btn" aria-label="Retour"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <h1 id="page-title">Accueil</h1>
+      <span id="agent-pill" class="pill"></span>
+    </header>
+    <main id="view"></main>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="config.js"></script>
+<script src="vendor/simplewebauthn-browser.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

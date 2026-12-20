@@ -1,0 +1,23 @@
+# Déploiement Netlify : connectez ce dépôt GitHub à Netlify, tout est réglé ici.
+[build]
+  publish = "web"
+  functions = "netlify/functions"
+  command = "echo 'Aucune compilation nécessaire'"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  # "nft" : les fichiers sont copiés tels quels (pas de regroupement), ce qui évite les soucis de modules.
+  node_bundler = "nft"
+  included_files = ["node_modules/unpdf/**"]
+
+# Les adresses /api, /auth, /webhook, /media et /health sont servies par la fonction "api" (voir son "config.path").
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
