@@ -104,3 +104,79 @@ export async function download(c, item) {
   if (!r.base64) throw new Error("Evolution n'a pas renvoyé le fichier");
   return { buffer: Buffer.from(r.base64, "base64"), mime: r.mimetype || item.mime };
 }
+
+// ---------- Connexion du numéro (QR code ou code d'appairage) depuis l'administration ----------
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const STATES = { open: "connecté", connecting: "en attente de connexion", close: "déconnecté", absent: "instance pas encore créée" };
+
+async function state(c) {
+  try {
+    const r = await callJson("État Evolution", `${base(c)}/instance/connectionState/${inst(c)}`, { method: "GET", headers: headers(c), timeout: 10000 });
+    return r.instance?.state || r.state || "absent";
+  } catch (e) {
+    if (/refusé : (400|404)/.test(e.message)) return "absent";
+    throw e;
+  }
+}
+
+/** Crée l'instance (Baileys) ; avec un numéro, WhatsApp prépare un code d'appairage. */
+async function create(c, number) {
+  return callJson("Création de l'instance Evolution", `${base(c)}/instance/create`, {
+    headers: headers(c), timeout: 30000,
+    body: { instanceName: c.instance, integration: "WHATSAPP-BAILEYS", qrcode: true, ...(number ? { number } : {}) },
+  });
+}
+
+async function connectInfo(c) {
+  const r = await callJson("Connexion Evolution", `${base(c)}/instance/connect/${inst(c)}`, { method: "GET", headers: headers(c), timeout: 30000 });
+  return r.qrcode || r;
+}
+
+const view = (st, qr = {}) => ({
+  state: st,
+  label: STATES[st] || st,
+  qr: qr.base64 || "",
+  pairingCode: qr.pairingCode || "",
+  pairingError: qr.pairingCodeError || "",
+});
+
+/**
+ * action : "state" (état), "qr" (QR code à scanner), "pair" (code d'appairage pour ce numéro),
+ * "logout" (déconnecter le numéro).
+ */
+export async function session(c, action, { number = "", webhookUrl = "" } = {}) {
+  check(c);
+  let st = await state(c);
+  if (action === "state") return view(st);
+  if (action === "logout") {
+    if (st !== "absent") await callJson("Déconnexion Evolution", `${base(c)}/instance/logout/${inst(c)}`, { method: "DELETE", headers: headers(c) });
+    return view(await state(c));
+  }
+  if (st === "open") return view(st);
+  number = normalizePhone(number);
+  if (action === "pair") {
+    if (number.length < 8) throw new Error("Entrez votre numéro WhatsApp avec l'indicatif, sans +, par exemple 243812345678.");
+    // Le code d'appairage n'est donné qu'à la création : on recrée l'instance (non connectée).
+    if (st !== "absent") {
+      await callJson("Remise à zéro de l'instance Evolution", `${base(c)}/instance/delete/${inst(c)}`, { method: "DELETE", headers: headers(c) }).catch(() => {});
+      await sleep(1500);
+    }
+    const r = await create(c, number);
+    if (webhookUrl) await connect(c, webhookUrl).catch(() => {});
+    let qr = r.qrcode || {};
+    for (let i = 0; i < 4 && !qr.pairingCode && !qr.pairingCodeError; i++) {
+      await sleep(2000);
+      qr = await connectInfo(c).catch(() => qr);
+    }
+    if (!qr.pairingCode) throw new Error(`WhatsApp n'a pas donné de code${qr.pairingCodeError ? ` (${qr.pairingCodeError})` : ""}. Réessayez dans une minute ou utilisez le QR code.`);
+    return view("connecting", qr);
+  }
+  // QR code
+  if (st === "absent") {
+    const r = await create(c);
+    if (webhookUrl) await connect(c, webhookUrl).catch(() => {});
+    if (r.qrcode?.base64) return view("connecting", { ...r.qrcode, pairingCode: "" });
+  }
+  return view("connecting", { ...(await connectInfo(c)), pairingCode: "" });
+}

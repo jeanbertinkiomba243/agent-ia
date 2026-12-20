@@ -963,7 +963,7 @@ async function renderWhatsApp(view) {
     </div>
     <div id="w-evolution" class="card ${settings.provider === "evolution" ? "" : "hidden"}">
       <h2>Evolution API (votre serveur)</h2>
-      <p class="small muted">Installez Evolution API (version 2) sur votre VPS, créez une instance et scannez son QR code avec WhatsApp.</p>
+      <p class="small muted">Installez Evolution API (version 2) sur votre VPS, puis renseignez son adresse, sa clé et un nom d'instance (par exemple boutique). Le numéro se relie juste en dessous.</p>
       <label for="ev-url">Adresse du serveur</label><input type="url" id="ev-url" value="${esc(ev.apiUrl || "")}" placeholder="https://evolution.mondomaine.com">
       <label for="ev-key">Clé API (AUTHENTICATION_API_KEY)</label><input type="password" id="ev-key" value="${esc(ev.apiKey || "")}" autocomplete="off">
       <label for="ev-instance">Nom de l'instance</label><input type="text" id="ev-instance" value="${esc(ev.instance || "")}" placeholder="boutique">
@@ -973,6 +973,14 @@ async function renderWhatsApp(view) {
         <div class="copy-row"><code id="w-evo-hook">${esc(status.webhooks.evolution || "")}</code><button class="btn sm ghost" data-copy="w-evo-hook">Copier</button></div>
       </details>
       <div class="actions"><button class="btn ghost" data-connect="evolution">Brancher automatiquement</button></div>
+    </div>
+    <div id="w-evo-link" class="card ${settings.provider === "evolution" ? "" : "hidden"}">
+      <h2>Relier votre numéro WhatsApp</h2>
+      <p class="small">État : <span id="ev-state" class="pill">…</span></p>
+      <p class="small muted">Sur ce téléphone, le plus simple est le <b>code</b> : WhatsApp › ⋮ › Appareils connectés › Connecter un appareil › <b>Connecter avec un numéro de téléphone</b>, puis tapez le code affiché ici.</p>
+      <label for="ev-number">Votre numéro WhatsApp (indicatif, sans +)</label><input type="text" id="ev-number" inputmode="tel" placeholder="243812345678">
+      <div class="actions"><button class="btn" id="ev-pair">Obtenir un code</button><button class="btn ghost" id="ev-qr">Afficher le QR code</button><button class="btn ghost" id="ev-logout">Déconnecter</button></div>
+      <div id="ev-out" style="text-align:center"></div>
     </div>
     <div id="w-meta" class="card ${settings.provider === "meta" ? "" : "hidden"}">
       <h2>API officielle WhatsApp Cloud</h2>
@@ -994,7 +1002,24 @@ async function renderWhatsApp(view) {
       </div>
       <div class="actions"><button class="btn ghost" id="t-send">Envoyer le test</button></div>
     </div>`;
-  $("#w-provider").onchange = (e) => { for (const [v] of WA_PROVIDERS) $("#w-" + v).classList.toggle("hidden", e.target.value !== v); };
+  $("#w-provider").onchange = (e) => { for (const [v] of WA_PROVIDERS) $("#w-" + v).classList.toggle("hidden", e.target.value !== v); $("#w-evo-link").classList.toggle("hidden", e.target.value !== "evolution"); };
+  // Evolution : relier le numéro depuis l'administration
+  let evTimer = null;
+  const evShow = (r) => {
+    const st = $("#ev-state");
+    if (!st) return;
+    st.textContent = r.label || r.state;
+    st.className = "pill " + (r.state === "open" ? "green" : r.state === "connecting" ? "orange" : "");
+    if (r.state === "open") { $("#ev-out").innerHTML = '<p class="pill green">WhatsApp est relié ✓</p>'; clearInterval(evTimer); return; }
+    if (r.pairingCode) $("#ev-out").innerHTML = `<p class="small">Code à taper dans WhatsApp :</p><p style="font-size:30px;font-weight:700;letter-spacing:4px;margin:6px 0">${esc(r.pairingCode)}</p>`;
+    else if (r.qr) $("#ev-out").innerHTML = `<img src="${esc(r.qr)}" alt="QR code WhatsApp" style="width:260px;max-width:100%;background:#fff;padding:8px;border-radius:8px">`;
+  };
+  const evCall = (action, extra = {}) => api("/api/whatsapp/session", { method: "POST", body: { provider: "evolution", action, ...extra } });
+  const evWatch = () => { clearInterval(evTimer); evTimer = setInterval(async () => { if (!$("#ev-state")) return clearInterval(evTimer); try { const r = await evCall("state"); evShow({ ...r, ...(r.state === "open" ? {} : { qr: "", pairingCode: "" }) }); } catch {} }, 5000); };
+  if (settings.provider === "evolution" && settings.evolution?.apiUrl) evCall("state").then(evShow).catch((err) => ($("#ev-state").textContent = err.message));
+  $("#ev-pair").onclick = (e) => busy(e.currentTarget, async () => { await saveWhatsApp(); evShow(await evCall("pair", { number: $("#ev-number").value })); evWatch(); });
+  $("#ev-qr").onclick = (e) => busy(e.currentTarget, async () => { await saveWhatsApp(); evShow(await evCall("qr")); evWatch(); });
+  $("#ev-logout").onclick = (e) => busy(e.currentTarget, async () => { evShow(await evCall("logout")); $("#ev-out").innerHTML = ""; });
   $$("[data-copy]", view).forEach((b) => (b.onclick = () => { navigator.clipboard.writeText($("#" + b.dataset.copy).textContent); toast("Copié ✓"); }));
   async function saveWhatsApp() {
     for (const id of ["#w-body", "#w-audio-body", "#w-media-body"]) {

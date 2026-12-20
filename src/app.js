@@ -511,6 +511,21 @@ app.post("/api/whatsapp/connect", async (req, res) => {
   }
 });
 
+// Relier le numéro WhatsApp (Evolution) : état, QR code, code d'appairage, déconnexion.
+app.post("/api/whatsapp/session", async (req, res) => {
+  const cfg = whatsappConfig();
+  const name = String(req.body?.provider || cfg.provider);
+  const p = QR_PROVIDERS[name];
+  if (!p?.session) return res.status(400).json({ error: "Ce fournisseur ne se connecte pas depuis l'administration" });
+  const base = publicBase() || `${req.protocol}://${req.get("host")}`;
+  const hook = /^https:\/\//.test(base) ? webhookUrl(base, name, cfg[name].webhookSecret, true) : "";
+  try {
+    res.json(await p.session(cfg[name], String(req.body?.action || "state"), { number: req.body?.number, webhookUrl: hook }));
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
 // Ce que Whapi a réellement en mémoire (état du canal, adresse du webhook).
 app.get("/api/whatsapp/check", async (_req, res) => {
   const cfg = whatsappConfig();
