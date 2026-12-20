@@ -155,6 +155,36 @@ app.get("/api/status", async (req, res) => {
 });
 
 app.get("/api/settings", (_req, res) => res.json(maskedSettings()));
+
+// Modèles disponibles avec votre clé (pour les listes de l'administration)
+app.get("/api/ai/models/:provider", async (req, res) => {
+  const p = req.params.provider;
+  if (!PROVIDERS.includes(p)) return res.status(404).json({ error: "IA inconnue" });
+  const { apiKey } = aiConfig(p);
+  if (!apiKey) return res.json({ models: [], error: "Clé API manquante" });
+  try {
+    let models = [];
+    const t = AbortSignal.timeout(15000);
+    if (p === "claude") {
+      const r = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = (await r.json()).data.map((m) => ({ id: m.id, name: m.display_name || m.id }));
+    } else if (p === "openai") {
+      const r = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${apiKey}` }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = (await r.json()).data.map((m) => ({ id: m.id, name: m.id })).sort((a, b) => a.id.localeCompare(b.id));
+    } else {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": apiKey }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = ((await r.json()).models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent") && /gemini/i.test(m.name))
+        .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName || m.name }));
+    }
+    res.json({ models });
+  } catch (e) {
+    res.json({ models: [], error: String(e.message || e) });
+  }
+});
 app.put("/api/settings", async (req, res) => {
   const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "takeover", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta"];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
