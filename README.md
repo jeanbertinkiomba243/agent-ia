@@ -19,7 +19,7 @@ Un agent commercial qui répond automatiquement à vos clients sur WhatsApp, pil
 - **Écrit comme un humain** : la réponse est découpée en 1 à 4 petits messages, avec une courte pause entre chacun (désactivable dans *Langues, vocaux, photos*).
 - **Reprise en main** : pendant que vous tapez un message dans l'administration, l'agent n'envoie rien. Dès que vous avez écrit au client, il vous laisse la main ; si le client écrit ensuite et que vous ne répondez pas dans le délai choisi (10 min par défaut), l'agent répond à votre place. Bouton « Rendre la main » dans chaque conversation.
 - **Passe la main à un humain** quand le client le demande.
-- **Connexion sécurisée** : seule votre adresse Gmail entre, avec Google, un code envoyé par e-mail ou l'empreinte / Face ID (passkey).
+- **Connexion sécurisée** : mot de passe administrateur (`ADMIN_PASSWORD`), puis empreinte / Face ID (passkey) ; bouton Google facultatif réservé à votre Gmail.
 
 Tout s'active ou se désactive depuis l'administration. Les **appels vocaux** en direct ne sont pas pris en charge.
 
@@ -30,10 +30,8 @@ Tout s'active ou se désactive depuis l'administration. Les **appels vocaux** en
 2. Ouvrez **SQL Editor**, collez le contenu de `supabase/schema.sql` et cliquez **Run**.
 3. Cliquez **Connect** en haut, onglet **Transaction pooler** (port 6543), copiez l'adresse et remplacez `[YOUR-PASSWORD]` par votre mot de passe. C'est votre `DATABASE_URL`.
 
-### 2. Mot de passe d'application Gmail (pour le code de vérification)
-1. Activez la validation en deux étapes sur votre compte Google.
-2. Allez sur [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), créez un mot de passe nommé « Agent IA ».
-3. Gardez les 16 lettres : c'est `SMTP_PASS`. `SMTP_USER` est votre adresse Gmail.
+### 2. Mot de passe administrateur
+Choisissez un mot de passe long (au moins 12 caractères). Il ira dans la variable `ADMIN_PASSWORD`. Après la première connexion, activez l'empreinte dans *Sécurité*.
 
 ### 3. Site Netlify
 Les fonctions serveur ne marchent pas avec un simple glisser-déposer du dossier. Utilisez l'une de ces deux méthodes :
@@ -45,10 +43,10 @@ Puis dans *Site configuration › Environment variables*, ajoutez :
 | Variable | Valeur |
 |---|---|
 | `DATABASE_URL` | l'adresse Supabase de l'étape 1 |
-| `ADMIN_EMAIL` | votre adresse Gmail (la seule autorisée) |
+| `ADMIN_PASSWORD` | votre mot de passe administrateur |
+| `ADMIN_EMAIL` | facultatif : votre Gmail, pour le bouton Google |
 | `SESSION_SECRET` | une longue phrase aléatoire |
 | `INTERNAL_SECRET` | une autre phrase aléatoire |
-| `SMTP_USER` / `SMTP_PASS` | votre Gmail et le mot de passe d'application |
 | `GOOGLE_CLIENT_ID` | facultatif, voir étape 4 |
 
 Relancez un déploiement (*Deploys › Trigger deploy*) après avoir ajouté les variables.
@@ -58,7 +56,7 @@ Relancez un déploiement (*Deploys › Trigger deploy*) après avoir ajouté les
 2. Dans **Authorized JavaScript origins**, ajoutez l'adresse de votre site Netlify (ex. `https://mon-agent.netlify.app`).
 3. Copiez le *Client ID* dans `GOOGLE_CLIENT_ID` et redéployez.
 
-Sans cela, vous vous connectez avec le code envoyé par e-mail.
+Sans cela, vous vous connectez avec le mot de passe.
 
 ### 5. Première connexion
 1. Ouvrez votre site, entrez votre Gmail, puis le code reçu.
@@ -87,10 +85,9 @@ Dans **Plus › Intelligence artificielle**, collez au moins une clé (Claude, C
 ## Développement local
 ```bash
 npm install
-cp .env.example .env   # remplissez DATABASE_URL et ADMIN_EMAIL au minimum
+cp .env.example .env   # remplissez DATABASE_URL et ADMIN_PASSWORD au minimum
 npm start              # http://localhost:3000
 ```
-Sans SMTP configuré, le code de connexion s'affiche dans le terminal.
 
 ## Structure
 - `web/` : application d'administration (HTML, CSS, JS, installable sur mobile)

@@ -25,16 +25,10 @@
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 11c0 3-1 6-3 8"/><path d="M8 5.5A7 7 0 0 1 19 11c0 2-.3 4-1 6"/><path d="M5 9a7 7 0 0 1 1-2.5"/><path d="M15 11c0 2.5-.5 5-1.5 7"/><path d="M5 13c0 1.5-.3 3-1 4"/><path d="M9 11a3 3 0 0 1 6 0"/></svg>
         Empreinte ou Face ID
       </button>
-      <div class="divider">ou recevoir un code par e-mail</div>
-      <form id="email-form">
-        <input type="email" id="login-email" placeholder="Votre adresse Gmail" autocomplete="email" required>
-        <button class="btn block" style="margin-top:10px" type="submit">Recevoir un code</button>
-      </form>
-      <form id="code-form" class="hidden">
-        <p class="small muted" style="margin:0 0 8px">Entrez le code à 6 chiffres reçu par e-mail.</p>
-        <input type="text" id="login-code" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+      <div class="divider hidden" id="login-divider">ou avec le mot de passe</div>
+      <form id="password-form">
+        <input type="password" id="login-password" placeholder="Mot de passe administrateur" autocomplete="current-password" required>
         <button class="btn block" style="margin-top:10px" type="submit">Se connecter</button>
-        <button class="btn block ghost" style="margin-top:8px" type="button" id="code-back">Changer d'adresse</button>
       </form>
       <p id="login-error" class="ko small" role="alert"></p>
     </div>

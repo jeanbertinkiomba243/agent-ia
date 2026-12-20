@@ -105,7 +105,7 @@ app.post("/internal/job", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Connexion (Google, code par e-mail, biométrie) puis API protégée
+// Connexion (mot de passe, Google, biométrie) puis API protégée
 // ---------------------------------------------------------------------------
 authRoutes(app);
 app.use("/api", requireAdmin);

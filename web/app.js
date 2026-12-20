@@ -119,8 +119,9 @@ async function showLogin() {
   } catch (e) {
     $("#login-error").textContent = "Serveur injoignable : " + e.message;
   }
-  if (cfg.configured === false) $("#login-error").textContent = "Le serveur n'est pas encore configuré (ADMIN_EMAIL manquant).";
+  if (cfg.configured === false) $("#login-error").textContent = "Le serveur n'est pas encore configuré : ajoutez ADMIN_PASSWORD sur Netlify puis redéployez.";
   if (cfg.passkeys > 0 && window.PublicKeyCredential) $("#passkey-login").classList.remove("hidden");
+  if ((cfg.passkeys > 0 && window.PublicKeyCredential) || cfg.googleClientId) $("#login-divider").classList.remove("hidden");
   if (cfg.googleClientId) {
     const s = document.createElement("script");
     s.src = "https://accounts.google.com/gsi/client";
@@ -137,23 +138,9 @@ async function showLogin() {
   }
 }
 
-$("#email-form").onsubmit = async (e) => {
+$("#password-form").onsubmit = async (e) => {
   e.preventDefault();
-  await busy(e.submitter, async () => {
-    await api("/auth/email/send", { method: "POST", body: { email: $("#login-email").value } });
-    $("#email-form").classList.add("hidden");
-    $("#code-form").classList.remove("hidden");
-    $("#login-code").focus();
-    toast("Si l'adresse est autorisée, un code vient d'être envoyé.");
-  });
-};
-$("#code-form").onsubmit = async (e) => {
-  e.preventDefault();
-  await busy(e.submitter, () => loginWith("/auth/email/verify", { code: $("#login-code").value }).catch((err) => { $("#login-error").textContent = err.message; }));
-};
-$("#code-back").onclick = () => {
-  $("#code-form").classList.add("hidden");
-  $("#email-form").classList.remove("hidden");
+  await busy(e.submitter, () => loginWith("/auth/password", { password: $("#login-password").value }).catch((err) => { $("#login-error").textContent = err.message; }));
 };
 $("#passkey-login").onclick = async (e) => {
   await busy(e.currentTarget, async () => {
@@ -1019,7 +1006,7 @@ async function renderSecurity(view) {
   view.innerHTML = `
     <div class="card">
       <h2>Empreinte digitale ou Face ID</h2>
-      <p class="small muted">Connectez-vous d'un simple toucher sur ce téléphone. En cas de perte, vous pouvez toujours vous connecter avec Google ou un code reçu par e-mail.</p>
+      <p class="small muted">Connectez-vous d'un simple toucher sur ce téléphone. En cas de perte, vous pouvez toujours vous connecter avec votre mot de passe.</p>
       ${supported ? '<div class="actions"><button class="btn" id="pk-add">Activer sur cet appareil</button></div>' : '<p class="ko small">Ce navigateur ne gère pas la biométrie.</p>'}
     </div>
     <div class="list">${list.length ? list.map((p) => `
