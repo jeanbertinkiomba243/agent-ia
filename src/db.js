@@ -53,6 +53,8 @@ const defaults = () => ({
       productMedia: true, // l'agent peut envoyer les photos et vidéos des produits
       splitMessages: true, // réponses découpées en plusieurs petits messages, comme un humain
       typingPause: true, // petite pause entre les messages, le temps « d'écrire »
+      fallbackEnabled: true, // si l'IA ne peut pas répondre (pas de clé, panne), envoyer un message d'attente
+      fallbackMessage: "Bonjour 👋 Merci pour votre message ! Nous vous répondons très vite.",
     },
     takeover: {
       enabled: true, // l'agent se met en pause quand vous écrivez au client
@@ -73,7 +75,7 @@ const defaults = () => ({
     ai: {
       claude: { apiKey: "", model: "claude-opus-5-5", effort: "low" },
       openai: { apiKey: "", model: "gpt-6-luna" },
-      gemini: { apiKey: "", model: "gemini-3.8-flash" },
+      gemini: { apiKey: "", model: "gemini-flash-latest" },
     },
     provider: "whatixo", // whatixo | meta
     whatixo: {

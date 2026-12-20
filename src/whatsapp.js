@@ -14,9 +14,9 @@ export function whatsappConfig() {
     provider: s.provider,
     whatixo: {
       ...s.whatixo,
-      apiKey: s.whatixo.apiKey || env("WHATIXO_API_KEY"),
-      deviceId: s.whatixo.deviceId || env("WHATIXO_DEVICE_ID"),
-      sendUrl: s.whatixo.sendUrl || env("WHATIXO_SEND_URL"),
+      apiKey: String(s.whatixo.apiKey || env("WHATIXO_API_KEY") || "").trim(),
+      deviceId: String(s.whatixo.deviceId || env("WHATIXO_DEVICE_ID") || "").trim(),
+      sendUrl: String(s.whatixo.sendUrl || env("WHATIXO_SEND_URL") || "").trim(),
       webhookSecret: s.whatixo.webhookSecret || env("WHATIXO_WEBHOOK_SECRET"),
     },
     meta: {
@@ -77,10 +77,22 @@ async function sendWhatixo(w, phone, text) {
   if (!w.apiKey || !w.sendUrl) throw new Error("Whatixo non configuré : clé API ou URL d'envoi manquante");
   if (w.bodyTemplate.includes("{{deviceId}}") && !w.deviceId) throw new Error("Whatixo non configuré : identifiant du numéro (deviceId) manquant");
   const body = fillTemplate(w.bodyTemplate || '{"deviceId":"{{deviceId}}","to":"{{to}}","text":"{{message}}"}', { to: phone, message: text, apiKey: w.apiKey, deviceId: w.deviceId });
+  checkFields(body);
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
   const res = await fetch(w.sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
-  if (!res.ok) throw new Error(`Envoi Whatixo refusé : ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Envoi Whatixo refusé : ${res.status} ${await res.text()} (envoyé : ${describeBody(body)})`);
+}
+
+const FIELD_NAMES = { to: "numéro du destinataire", deviceId: "identifiant du numéro (deviceId)", text: "texte du message", message: "texte du message", mediaUrl: "lien du fichier" };
+/** Refuse d'envoyer un corps dont un champ est vide, avec une explication claire. */
+function checkFields(body) {
+  const empty = Object.entries(body).filter(([, v]) => typeof v === "string" && !v.trim()).map(([k]) => FIELD_NAMES[k] || k);
+  if (empty.length) throw new Error(`Envoi Whatixo impossible : champ vide (${empty.join(", ")}). Vérifiez la page WhatsApp de l'administration.`);
+}
+/** Résumé du corps envoyé, sans la clé, pour comprendre un refus. */
+function describeBody(body) {
+  return Object.entries(body).filter(([k]) => !/key|token/i.test(k)).map(([k, v]) => `${k}=${typeof v === "string" ? (v.length > 24 ? v.slice(0, 24) + "…" : v) : JSON.stringify(v)}`).join(", ");
 }
 
 /** Envoie un vocal accessible publiquement à l'adresse audioUrl. */
@@ -127,6 +139,7 @@ export async function sendMedia(phone, { type, url, caption = "" }) {
   if (!w.deviceId && /\{\{deviceId\}\}/.test(w.mediaBodyTemplate || "")) throw new Error("Identifiant de l'appareil Whatixo (deviceId) manquant");
   const template = w.mediaBodyTemplate || '{"deviceId": "{{deviceId}}", "to": "{{to}}", "type": "{{type}}", "mediaUrl": "{{mediaUrl}}", "text": "{{caption}}"}';
   const body = fillTemplate(template, { to: phone, type: kind, mediaUrl: url, caption, apiKey: w.apiKey, deviceId: w.deviceId });
+  if (!body.to || !body.deviceId && /deviceId/.test(template)) checkFields({ to: body.to, deviceId: body.deviceId });
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
   const res = await fetch(sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });

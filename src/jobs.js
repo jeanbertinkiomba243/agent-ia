@@ -48,6 +48,16 @@ export async function runJob(job) {
   if (job.type === "test-image") return processTestImage(job);
 }
 
+/** L'IA n'a pas pu répondre : message d'attente, au plus une fois toutes les 6 heures par client. */
+async function sendFallback(phone, replyTo) {
+  const f = db().settings.features || {};
+  const text = String(f.fallbackMessage || "").trim();
+  if (f.fallbackEnabled === false || !text) return;
+  const since = Date.now() - 6 * 3600 * 1000;
+  if ((await recentMessages(phone, 30)).some((m) => m.role === "assistant" && m.ts > since && (m.text || "").trim() === text)) return;
+  await deliver(phone, text, "bot", { media: [], send: true, replyTo });
+}
+
 // ---------------------------------------------------------------------------
 // Message reçu : transcription éventuelle, enregistrement, réponse
 // ---------------------------------------------------------------------------
@@ -265,6 +275,7 @@ export async function processReply(phone, afterId, { send = true, force = false 
     } catch (e) {
       console.error(`[agent] ${phone} :`, e.message || e);
       await updateContact(phone, { lastError: String(e.message || e) });
+      if (send) await sendFallback(phone, lastUser.id).catch((err) => console.error(`[agent] message d'attente ${phone} :`, err.message || err));
       return { text: "", error: String(e.message || e) };
     } finally {
       await unlockContact(phone);

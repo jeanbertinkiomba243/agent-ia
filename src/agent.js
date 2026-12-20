@@ -353,10 +353,14 @@ async function askGemini(cfg, [stable, client], hist, ctx) {
     const cand = data.candidates?.[0];
     if (!cand?.content?.parts) {
       if (data.promptFeedback?.blockReason || cand?.finishReason === "SAFETY") return REFUSAL_TEXT;
-      throw new Error("Gemini : réponse vide");
+      throw new Error(`Gemini : réponse vide (${cand?.finishReason || data.promptFeedback?.blockReason || "raison inconnue"})`);
     }
     const calls = cand.content.parts.filter((p) => p.functionCall);
-    if (!calls.length) return cand.content.parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
+    if (!calls.length) {
+      const text = cand.content.parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
+      if (!text) throw new Error(`Gemini : réponse vide (${cand.finishReason || "raison inconnue"})`);
+      return text;
+    }
     contents.push(cand.content); // renvoyé tel quel (conserve les signatures de raisonnement)
     contents.push({
       role: "user",
@@ -397,6 +401,7 @@ export async function generateReply(phone, { followup = null } = {}) {
     const ctx = { phone, events: [], media: [] };
     try {
       const text = await ASK[p](cfg, system, hist, ctx);
+      if (!String(text || "").trim() && !ctx.media.length && !ctx.events.length) throw new Error("réponse vide de l'IA (vérifiez le nom du modèle)");
       await updateContact(phone, { lastProvider: p });
       return { text, provider: p, events: ctx.events, media: ctx.media };
     } catch (e) {

@@ -135,7 +135,8 @@ function stripMasked(patch) {
   return patch;
 }
 
-app.get("/api/status", (req, res) => {
+app.get("/api/status", async (req, res) => {
+  const [err] = await sql`select phone, name, last_error, updated_at from contacts where last_error <> '' and phone not like 'test%' order by updated_at desc limit 1`;
   const cfg = whatsappConfig();
   const base = publicBase() || `${req.protocol}://${req.get("host")}`;
   const s = db().settings;
@@ -149,10 +150,41 @@ app.get("/api/status", (req, res) => {
       whatsapp: cfg.provider === "meta" ? Boolean(cfg.meta.accessToken && cfg.meta.phoneNumberId) : Boolean(cfg.whatixo.apiKey && cfg.whatixo.sendUrl),
     },
     lastWebhook: db().lastWebhook || null,
+    lastReplyError: err ? { phone: err.phone, name: err.name, error: err.last_error, at: Number(err.updated_at) } : null,
   });
 });
 
 app.get("/api/settings", (_req, res) => res.json(maskedSettings()));
+
+// Modèles disponibles avec votre clé (pour les listes de l'administration)
+app.get("/api/ai/models/:provider", async (req, res) => {
+  const p = req.params.provider;
+  if (!PROVIDERS.includes(p)) return res.status(404).json({ error: "IA inconnue" });
+  const { apiKey } = aiConfig(p);
+  if (!apiKey) return res.json({ models: [], error: "Clé API manquante" });
+  try {
+    let models = [];
+    const t = AbortSignal.timeout(15000);
+    if (p === "claude") {
+      const r = await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = (await r.json()).data.map((m) => ({ id: m.id, name: m.display_name || m.id }));
+    } else if (p === "openai") {
+      const r = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${apiKey}` }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = (await r.json()).data.map((m) => ({ id: m.id, name: m.id })).sort((a, b) => a.id.localeCompare(b.id));
+    } else {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": apiKey }, signal: t });
+      if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+      models = ((await r.json()).models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent") && /gemini/i.test(m.name))
+        .map((m) => ({ id: m.name.replace(/^models\//, ""), name: m.displayName || m.name }));
+    }
+    res.json({ models });
+  } catch (e) {
+    res.json({ models: [], error: String(e.message || e) });
+  }
+});
 app.put("/api/settings", async (req, res) => {
   const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "takeover", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta"];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
@@ -417,7 +449,9 @@ app.post("/api/conversations/:phone/release", async (req, res) => {
 });
 app.post("/api/test/send", async (req, res) => {
   try {
-    await sendText(normalizePhone(req.body?.phone), String(req.body?.text || "Test de connexion de votre agent IA ✅"));
+    const phone = normalizePhone(req.body?.phone);
+    if (!phone || phone.length < 8) return res.status(400).json({ error: "Entrez le numéro de test (indicatif pays compris, sans +), par exemple 243812345678." });
+    await sendText(phone, String(req.body?.text || "Test de connexion de votre agent IA ✅"));
     res.json({ ok: true });
   } catch (e) {
     res.status(502).json({ error: e.message });

@@ -5,6 +5,37 @@ const API = (window.API_URL || "").replace(/\/+$/, "");
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Listes à choisir (pas de saisie libre, pour éviter les fautes)
+const MODEL_LISTS = {
+  claude: [["claude-opus-5-5", "Claude Opus 5.5 (recommandé)"], ["claude-sonnet-5-5", "Claude Sonnet 5.5 (plus économique)"], ["claude-haiku-5-5", "Claude Haiku 5.5 (le moins cher)"], ["claude-fable-5-2", "Claude Fable 5.2 (le plus puissant, cher)"]],
+  openai: [["gpt-6-luna", "gpt-6-luna"]],
+  gemini: [["gemini-flash-latest", "Gemini Flash (dernière version, recommandé)"], ["gemini-flash-lite-latest", "Gemini Flash-Lite (dernière version, économique)"]],
+  transcribe: [["gpt-transcribe", "gpt-transcribe"]],
+  tts: [["gpt-4o-mini-tts", "gpt-4o-mini-tts"]],
+};
+const LANGUAGES = ["français", "anglais", "lingala", "swahili", "kikongo", "tshiluba", "espagnol", "portugais", "arabe", "allemand", "italien", "chinois", "hindi", "turc", "russe"];
+const TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
+function options(list, current) {
+  const items = list.map((o) => (Array.isArray(o) ? o : [o, o.charAt(0).toUpperCase() + o.slice(1)]));
+  if (current && !items.some(([v]) => v === current)) items.unshift([current, current + " (actuel)"]);
+  return items.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+/** Complète une liste de modèles avec ceux que votre clé permet d'utiliser. */
+async function loadModels(selectId, provider, filter = () => true) {
+  try {
+    const { models = [] } = await api("/api/ai/models/" + provider);
+    const sel = $("#" + selectId);
+    if (!sel) return;
+    const have = new Set([...sel.options].map((o) => o.value));
+    const extra = models.filter((m) => filter(m.id) && !have.has(m.id));
+    if (!extra.length) return;
+    const group = document.createElement("optgroup");
+    group.label = "Disponibles avec votre clé";
+    for (const m of extra) group.appendChild(new Option(m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id, m.id));
+    sel.appendChild(group);
+  } catch { /* liste de base seulement */ }
+}
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const fmtDate = (t) => (t ? new Date(t).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "");
 const fmtTime = (t) => new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -261,7 +292,13 @@ async function renderHome(view) {
     [settings.instructions?.length > 0, "Écrire les instructions de vente", "instructions"],
   ];
   const todo = steps.filter((s) => !s[0]);
+  const re = status.lastReplyError;
   view.innerHTML = `
+    ${re ? `<a class="card" href="#/chat/${encodeURIComponent(re.phone)}" style="display:block;text-decoration:none;color:inherit;border:1px solid var(--danger)">
+      <span class="pill red">L'agent n'a pas pu répondre</span>
+      <p class="small" style="margin:8px 0 0">${esc(re.name || "+" + re.phone)} · ${fmtDate(re.at)}<br><b>${esc(re.error.slice(0, 300))}</b></p>
+      <p class="small muted" style="margin:6px 0 0">${/cl[ée].*manquante|Aucune IA|401|403|invalid.*key|api key/i.test(re.error) ? "Ajoutez ou corrigez votre clé dans Intelligence artificielle." : "Ouvrez la conversation pour voir le détail."}</p>
+    </a>` : ""}
     <div class="card">
       <label class="switch">
         <span>L'agent répond aux clients<small>Désactivez-le pour répondre vous-même.</small></span>
@@ -813,23 +850,26 @@ async function renderAI(view) {
       <h2>Claude (Anthropic) ${st("claude")}</h2>
       <label for="a-claude-key">Clé API <span class="hint">(console.anthropic.com)</span></label><input type="password" id="a-claude-key" value="${esc(settings.ai.claude.apiKey)}" placeholder="sk-ant-…" autocomplete="off">
       <div class="row">
-        <div><label for="a-claude-model">Modèle</label><input type="text" id="a-claude-model" value="${esc(settings.ai.claude.model)}"></div>
+        <div><label for="a-claude-model">Modèle</label><select id="a-claude-model">${options(MODEL_LISTS.claude, settings.ai.claude.model)}</select></div>
         <div><label for="a-claude-effort">Réflexion</label><select id="a-claude-effort">${[["low", "Rapide (conseillé)"], ["medium", "Moyenne"], ["high", "Approfondie"]].map(([v, l]) => `<option value="${v}" ${settings.ai.claude.effort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       </div>
     </div>
     <div class="card">
       <h2>ChatGPT (OpenAI) ${st("openai")}</h2>
       <label for="a-openai-key">Clé API <span class="hint">(platform.openai.com)</span></label><input type="password" id="a-openai-key" value="${esc(settings.ai.openai.apiKey)}" placeholder="sk-…" autocomplete="off">
-      <label for="a-openai-model">Modèle</label><input type="text" id="a-openai-model" value="${esc(settings.ai.openai.model)}">
+      <label for="a-openai-model">Modèle</label><select id="a-openai-model">${options(MODEL_LISTS.openai, settings.ai.openai.model)}</select>
       <p class="small muted">Une clé OpenAI permet aussi de transcrire les vocaux et de répondre en vocal.</p>
     </div>
     <div class="card">
       <h2>Gemini (Google) ${st("gemini")}</h2>
       <label for="a-gemini-key">Clé API <span class="hint">(aistudio.google.com)</span></label><input type="password" id="a-gemini-key" value="${esc(settings.ai.gemini.apiKey)}" placeholder="AIza…" autocomplete="off">
-      <label for="a-gemini-model">Modèle</label><input type="text" id="a-gemini-model" value="${esc(settings.ai.gemini.model)}">
+      <label for="a-gemini-model">Modèle</label><select id="a-gemini-model">${options(MODEL_LISTS.gemini, settings.ai.gemini.model)}</select>
     </div>
     <div class="actions"><button class="btn" id="a-save">Enregistrer</button></div>
     <p class="small muted">Les clés restent sur le serveur et ne sont jamais réaffichées en entier.</p>`;
+  loadModels("a-claude-model", "claude", (id) => /^claude-/.test(id));
+  loadModels("a-openai-model", "openai", (id) => /^(gpt-|o\d|chatgpt)/.test(id) && !/audio|realtime|transcribe|tts|image|embedding|search|moderation|whisper|dall|codex/.test(id));
+  loadModels("a-gemini-model", "gemini", (id) => !/embedding|image|tts|aqa/.test(id));
   $("#a-save").onclick = (e) => busy(e.currentTarget, async () => {
     await saveSettings({
       aiProvider: $("#a-main").value,
@@ -857,6 +897,7 @@ async function renderWhatsApp(view) {
       <label for="w-provider" style="margin-top:0">Fournisseur</label>
       <select id="w-provider"><option value="whatixo" ${settings.provider === "whatixo" ? "selected" : ""}>Whatixo (clé API)</option><option value="meta" ${settings.provider === "meta" ? "selected" : ""}>API officielle WhatsApp (Meta)</option></select>
       <p class="small" style="margin-bottom:0">${status.ready.whatsapp ? '<span class="pill green">Envoi configuré</span>' : '<span class="pill orange">Envoi à configurer</span>'} ${status.lastWebhook ? `<span class="pill green">Dernier message reçu : ${fmtDate(status.lastWebhook.at)}</span>` : '<span class="pill">Aucun message reçu</span>'}</p>
+      ${status.lastWebhook ? `<details class="small" style="margin-top:8px"><summary>Contenu du dernier message reçu</summary><pre style="white-space:pre-wrap;word-break:break-all;margin:8px 0 0">${esc(JSON.stringify(status.lastWebhook.body, null, 2).slice(0, 2000))}</pre></details>` : ""}
     </div>
     <div id="w-whatixo" class="${settings.provider === "whatixo" ? "" : "hidden"}">
       <div class="card">
@@ -944,14 +985,14 @@ function renderVoice(view) {
     <div class="card">
       <h2>Langues</h2>
       ${sw("v-auto", "Répondre dans la langue du client", "Français, anglais, lingala, swahili…", f.autoLanguage !== false)}
-      <label for="v-lang">Langue par défaut</label><input type="text" id="v-lang" value="${esc(f.defaultLanguage)}">
+      <label for="v-lang">Langue par défaut</label><select id="v-lang">${options(LANGUAGES, f.defaultLanguage)}</select>
     </div>
     <div class="card">
       <h2>Vocaux reçus</h2>
       ${sw("v-transcribe", "Transcrire les vocaux des clients", "Nécessite une clé OpenAI ou Gemini", f.transcription)}
       <div class="row">
         <div><label for="v-tprov">Service</label><select id="v-tprov">${[["auto", "Automatique"], ["openai", "OpenAI"], ["gemini", "Gemini"]].map(([v, l]) => `<option value="${v}" ${f.transcriptionProvider === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-        <div><label for="v-tmodel">Modèle OpenAI</label><input type="text" id="v-tmodel" value="${esc(f.transcriptionModel)}"></div>
+        <div><label for="v-tmodel">Modèle OpenAI</label><select id="v-tmodel">${options(MODEL_LISTS.transcribe, f.transcriptionModel)}</select></div>
       </div>
     </div>
     <div class="card">
@@ -968,12 +1009,18 @@ function renderVoice(view) {
       ${sw("v-pmedia", "Envoyer les photos et vidéos des produits", "Ajoutées dans Plus › Produits", f.productMedia !== false)}
     </div>
     <div class="card">
+      <h2>Message d'attente</h2>
+      ${sw("v-fallback", "Répondre même si l'IA ne marche pas", "Sans clé d'IA ou en cas de panne, ce message est envoyé (au plus une fois toutes les 6 heures par client)", f.fallbackEnabled !== false)}
+      <label for="v-fbmsg">Message</label>
+      <textarea id="v-fbmsg" rows="3">${esc(f.fallbackMessage ?? "")}</textarea>
+    </div>
+    <div class="card">
       <h2>Réponses vocales</h2>
       <label for="v-replies" style="margin-top:0">L'agent répond par vocal</label>
       <select id="v-replies">${[["never", "Jamais (texte uniquement)"], ["mirror", "Quand le client envoie un vocal"], ["always", "Toujours"]].map(([v, l]) => `<option value="${v}" ${f.voiceReplies === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <div class="row">
-        <div><label for="v-tts">Modèle de voix OpenAI</label><input type="text" id="v-tts" value="${esc(f.ttsModel)}"></div>
-        <div><label for="v-voice">Voix</label><input type="text" id="v-voice" value="${esc(f.ttsVoice)}" placeholder="alloy, nova, onyx…"></div>
+        <div><label for="v-tts">Modèle de voix OpenAI</label><select id="v-tts">${options(MODEL_LISTS.tts, f.ttsModel)}</select></div>
+        <div><label for="v-voice">Voix</label><select id="v-voice">${options(TTS_VOICES, f.ttsVoice)}</select></div>
       </div>
       <p class="small muted">Nécessite une clé OpenAI. En cas d'échec, l'agent répond en texte.</p>
     </div>
@@ -991,6 +1038,8 @@ function renderVoice(view) {
       <p class="small muted" style="margin:0">Les appels vocaux ne sont pas encore disponibles : l'API Whatixo ne propose pas d'appels.</p>
     </div>
     <div class="actions"><button class="btn" id="v-save">Enregistrer</button></div>`;
+  loadModels("v-tmodel", "openai", (id) => /transcribe|whisper/.test(id));
+  loadModels("v-tts", "openai", (id) => /tts/.test(id));
   $("#v-save").onclick = (e) => busy(e.currentTarget, () => saveSettings({
     features: {
       autoLanguage: $("#v-auto").checked, defaultLanguage: $("#v-lang").value.trim() || "français",
@@ -1000,6 +1049,7 @@ function renderVoice(view) {
       useKnowledge: $("#v-knowledge").checked, learning: $("#v-learning").checked, customerMemory: $("#v-memory").checked,
       imageRecognition: $("#v-images").checked, visionProvider: $("#v-vision").value,
       splitMessages: $("#v-split").checked, typingPause: $("#v-pause").checked, productMedia: $("#v-pmedia").checked,
+      fallbackEnabled: $("#v-fallback").checked, fallbackMessage: $("#v-fbmsg").value.trim(),
     },
   }));
 }
