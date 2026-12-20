@@ -75,7 +75,7 @@ const defaults = () => ({
     ai: {
       claude: { apiKey: "", model: "claude-opus-5-5", effort: "low" },
       openai: { apiKey: "", model: "gpt-6-luna" },
-      gemini: { apiKey: "", model: "gemini-3.8-flash" },
+      gemini: { apiKey: "", model: "gemini-flash-latest" },
     },
     provider: "whatixo", // whatixo | meta
     whatixo: {
