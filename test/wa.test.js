@@ -47,3 +47,10 @@ test("Evolution : texte, vocal en base64, numéro masqué (@lid), groupes", () =
   assert.deepEqual(evolution.parse({ event: "messages.upsert", data: { key: { remoteJid: "1@g.us", id: "g" }, message: { conversation: "x" } } }), []);
   assert.deepEqual(evolution.parse({ event: "connection.update", data: { state: "open" } }), []);
 });
+
+test("Whapi : client au numéro masqué (@lid)", () => {
+  const [it] = whapi.parse({ messages: [{ id: "l1", from_me: false, type: "text", chat_id: "98765432109876@lid", text: { body: "Salut" }, from_name: "Zoé" }] });
+  assert.equal(it.lid, "98765432109876@lid");
+  assert.equal(it.phone, "98765432109876");
+  assert.equal(it.text, "Salut");
+});

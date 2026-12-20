@@ -906,7 +906,7 @@ async function renderWhatsApp(view) {
       <label for="w-provider" style="margin-top:0">Fournisseur</label>
       <select id="w-provider">${WA_PROVIDERS.map(([v, l]) => `<option value="${v}" ${settings.provider === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <p class="small" style="margin-bottom:0">${status.ready.whatsapp ? '<span class="pill green">Envoi configuré</span>' : '<span class="pill orange">Envoi à configurer</span>'} ${status.lastWebhook ? `<span class="pill green">Dernier message reçu : ${fmtDate(status.lastWebhook.at)}</span>` : '<span class="pill">Aucun message reçu</span>'}</p>
-      ${status.lastWebhook ? `<details class="small" style="margin-top:8px"><summary>Contenu du dernier message reçu</summary><pre style="white-space:pre-wrap;word-break:break-all;margin:8px 0 0">${esc(JSON.stringify(status.lastWebhook.body, null, 2).slice(0, 2000))}</pre></details>` : ""}
+      ${status.lastWebhook ? `<details class="small" style="margin-top:8px"><summary>Contenu du dernier message reçu${status.lastWebhook.rejected || status.lastWebhook.ignored ? ` (${esc(status.lastWebhook.rejected || status.lastWebhook.ignored)})` : ""}</summary><pre style="white-space:pre-wrap;word-break:break-all;margin:8px 0 0">${esc(JSON.stringify(status.lastWebhook.body, null, 2).slice(0, 2000))}</pre></details>` : ""}
     </div>
     <div id="w-whatixo" class="${settings.provider === "whatixo" ? "" : "hidden"}">
       <div class="card">
@@ -958,7 +958,8 @@ async function renderWhatsApp(view) {
         <div class="copy-row"><code id="w-whapi-hook">${esc(status.webhooks.whapi || "")}</code><button class="btn sm ghost" data-copy="w-whapi-hook">Copier</button></div>
         <label for="wh-url">Adresse de l'API</label><input type="url" id="wh-url" value="${esc(wh.apiUrl || "https://gate.whapi.cloud")}">
       </details>
-      <div class="actions"><button class="btn ghost" data-connect="whapi">Brancher automatiquement</button></div>
+      <div class="actions"><button class="btn ghost" data-connect="whapi">Brancher automatiquement</button><button class="btn ghost" id="wh-check">Vérifier chez Whapi</button></div>
+      <div id="wh-check-out" class="small"></div>
     </div>
     <div id="w-evolution" class="card ${settings.provider === "evolution" ? "" : "hidden"}">
       <h2>Evolution API (votre serveur)</h2>
@@ -1021,6 +1022,17 @@ async function renderWhatsApp(view) {
     await api("/api/whatsapp/connect", { method: "POST", body: { provider: b.dataset.connect } });
     toast("Branché ✓ Envoyez un message à votre numéro pour tester.");
   })));
+  if ($("#wh-check")) $("#wh-check").onclick = (e) => busy(e.currentTarget, async () => {
+    const r = await api("/api/whatsapp/check");
+    const hooks = Array.isArray(r.webhooks) ? r.webhooks : [];
+    const expected = String(status.webhooks.whapi || "").split("?")[0];
+    const good = hooks.some((h) => String(h.url || "").split("?")[0] === expected);
+    $("#wh-check-out").innerHTML = `
+      <p><b>État du canal :</b> ${esc(r.status || "inconnu")}</p>
+      <p><b>Webhook chez Whapi :</b> ${hooks.length ? hooks.map((h) => `<br><code>${esc(h.url || "(vide)")}</code> ${esc(h.mode || "")} · ${esc(h.events || "")}`).join("") : esc(typeof r.webhooks === "string" ? r.webhooks : "aucun")}</p>
+      <p>${good ? '<span class="pill green">Adresse correcte</span>' : `<span class="pill orange">Adresse attendue : ${esc(expected)}</span> Appuyez sur « Brancher automatiquement ».`}</p>
+      <p><b>Téléchargement auto :</b> ${esc((r.autoDownload || []).join(", ") || "désactivé")}</p>`;
+  });
   $("#t-send").onclick = (e) => busy(e.currentTarget, async () => { await api("/api/test/send", { method: "POST", body: { phone: $("#t-phone").value, text: $("#t-text").value } }); toast("Message envoyé ✓"); });
 }
 

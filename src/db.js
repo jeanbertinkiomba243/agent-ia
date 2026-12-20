@@ -105,6 +105,7 @@ const defaults = () => ({
   sources: [],
   documents: [],
   lastWebhook: null,
+  lidMap: {}, // clients au numéro masqué par WhatsApp : chiffres → identifiant …@lid
   passkeys: [], // empreintes / Face ID enregistrés pour la connexion
   sessionSecret: "",
 });
@@ -122,7 +123,7 @@ function deepMerge(base, extra) {
   return out;
 }
 
-const KV_KEYS = ["settings", "products", "sources", "documents", "lastWebhook", "passkeys", "sessionSecret"];
+const KV_KEYS = ["settings", "products", "sources", "documents", "lastWebhook", "lidMap", "passkeys", "sessionSecret"];
 
 /** Relit la configuration depuis la base (à appeler au début de chaque requête / tâche). */
 let migrated = null;

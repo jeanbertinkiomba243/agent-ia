@@ -86,13 +86,28 @@ function shrink(v) {
 // Whapi.Cloud et Evolution API (numéro relié par QR code)
 for (const name of Object.keys(QR_PROVIDERS)) {
   app.get(`/webhook/${name}`, (_req, res) => res.json({ ok: true }));
-  app.post(`/webhook/${name}`, async (req, res) => {
+  // "/*rest" : accepte aussi le mode « Path » de Whapi (…/webhook/whapi/messages/post).
+  app.post([`/webhook/${name}`, `/webhook/${name}/*rest`], async (req, res) => {
     const cfg = whatsappConfig()[name];
-    if (!verifyWhatixoSecret(req, cfg.webhookSecret)) return res.sendStatus(401);
+    if (!verifyWhatixoSecret(req, cfg.webhookSecret)) {
+      db().lastWebhook = { at: Date.now(), provider: name, rejected: "secret du webhook incorrect", body: shrink(req.body) };
+      await save("lastWebhook");
+      return res.sendStatus(401);
+    }
     const items = parseIncoming(req.body, name);
-    // Les accusés de lecture, statuts, etc. ne remplacent pas le dernier vrai message reçu.
-    if (items.length) {
-      db().lastWebhook = { at: Date.now(), provider: name, body: shrink(req.body) };
+    // Numéros masqués (…@lid) : on cherche le vrai numéro, sinon on garde l'identifiant pour répondre.
+    let lids = false;
+    for (const it of items) {
+      if (!it.lid || !QR_PROVIDERS[name].resolveLid) continue;
+      const real = await QR_PROVIDERS[name].resolveLid(cfg, it.lid);
+      if (real) it.phone = real;
+      else if (db().lidMap?.[it.phone] !== it.lid) { db().lidMap = { ...(db().lidMap || {}), [it.phone]: it.lid }; lids = true; }
+    }
+    if (lids) await save("lidMap");
+    // Les accusés de lecture et statuts ne remplacent pas le dernier vrai message reçu.
+    const onlyStatuses = !items.length && Array.isArray(req.body?.statuses) && db().lastWebhook;
+    if (!onlyStatuses) {
+      db().lastWebhook = { at: Date.now(), provider: name, ...(items.length ? {} : { ignored: "aucun message client lu dans cet envoi" }), body: shrink(req.body) };
       await save("lastWebhook");
     }
     await enqueue(items);
@@ -491,6 +506,18 @@ app.post("/api/whatsapp/connect", async (req, res) => {
   try {
     await QR_PROVIDERS[name].connect(cfg, url);
     res.json({ ok: true, url: webhookUrl(base, name, cfg.webhookSecret) });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+// Ce que Whapi a réellement en mémoire (état du canal, adresse du webhook).
+app.get("/api/whatsapp/check", async (_req, res) => {
+  const cfg = whatsappConfig();
+  const p = QR_PROVIDERS[cfg.provider];
+  if (!p?.check) return res.json({ unsupported: true });
+  try {
+    res.json(await p.check(cfg[cfg.provider]));
   } catch (e) {
     res.status(502).json({ error: e.message });
   }
