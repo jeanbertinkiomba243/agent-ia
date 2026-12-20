@@ -7,7 +7,7 @@ import { authRoutes, requireAdmin, ensureSessionSecret } from "./auth.js";
 import {
   db, load, save, updateSettings, cryptoId, getContact, findContact, updateContact, deleteContact, listContacts, addMessage,
   recentMessages, listOrders, setOrderStatus, listFollowups, updateFollowup, addFollowup, addKnowledge, listKnowledge,
-  updateKnowledge, deleteKnowledge, stats, getMedia, saveMedia, STAGES, holdForHuman, releaseHuman, sql,
+  updateKnowledge, deleteKnowledge, stats, getMedia, saveMedia, deleteMedia, STAGES, holdForHuman, releaseHuman, sql,
 } from "./db.js";
 import { PROVIDERS, aiConfig } from "./agent.js";
 import { addSource, fetchSource } from "./sources.js";
@@ -156,8 +156,29 @@ const cleanProduct = (b) => ({
   stock: b.stock === "" || b.stock == null ? "" : Number(b.stock),
   description: String(b.description || "").trim(),
   available: b.available !== false,
+  link: /^https?:\/\//i.test(String(b.link || "").trim()) ? String(b.link).trim() : "",
+  images: urlList(b.images, 6),
+  videos: urlList(b.videos, 3),
 });
+/** Liste de liens (tableau ou texte, un lien par ligne). */
+function urlList(v, max) {
+  const items = Array.isArray(v) ? v : String(v || "").split(/[\s,]+/);
+  return [...new Set(items.map((x) => String(x).trim()).filter((x) => /^https?:\/\//i.test(x)))].slice(0, max);
+}
 app.get("/api/products", (_req, res) => res.json(db().products));
+// Photo ou petite vidéo d'un produit, envoyée depuis le téléphone ou l'ordinateur.
+const UPLOAD_EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "video/mp4": "mp4", "video/quicktime": "mov", "video/3gpp": "3gp" };
+app.post("/api/uploads", async (req, res) => {
+  const m = String(req.body?.dataUrl || "").match(/^data:([\w/.+-]+);base64,(.+)$/s);
+  if (!m || !UPLOAD_EXT[m[1]]) return res.status(400).json({ error: "Format non pris en charge (photo JPEG/PNG/WebP ou vidéo MP4)" });
+  const buffer = Buffer.from(m[2], "base64");
+  if (buffer.length > 4.3 * 1024 * 1024) return res.status(413).json({ error: "Fichier trop lourd (4 Mo maximum). Pour une vidéo plus longue, collez plutôt un lien." });
+  const base = publicBase();
+  if (!/^https:\/\//.test(base) && !/localhost|127\.0\.0\.1/.test(base)) return res.status(400).json({ error: "Adresse publique du site inconnue : renseignez-la dans WhatsApp › Réglages avancés" });
+  const id = "p_" + crypto.randomBytes(12).toString("hex");
+  await saveMedia(id, m[1], buffer);
+  res.json({ url: `${base}/media/${id}.${UPLOAD_EXT[m[1]]}` });
+});
 app.post("/api/products", async (req, res) => {
   const p = { id: cryptoId(), ...cleanProduct(req.body || {}) };
   if (!p.name) return res.status(400).json({ error: "Le nom du produit est obligatoire" });
@@ -173,6 +194,12 @@ app.put("/api/products/:id", async (req, res) => {
   res.json(p);
 });
 app.delete("/api/products/:id", async (req, res) => {
+  const p = db().products.find((x) => x.id === req.params.id);
+  // Les photos et vidéos envoyées pour ce produit sont supprimées avec lui.
+  for (const url of [...(p?.images || []), ...(p?.videos || [])]) {
+    const m = url.match(/\/media\/(p_[a-f0-9]+)\.\w+$/);
+    if (m) await deleteMedia(m[1]);
+  }
   db().products = db().products.filter((x) => x.id !== req.params.id);
   await save("products");
   res.json({ ok: true });

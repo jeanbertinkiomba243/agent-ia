@@ -106,6 +106,33 @@ export async function sendAudio(phone, audioUrl) {
   if (!res.ok) throw new Error(`Envoi du vocal Whatixo refusé : ${res.status} ${await res.text()}`);
 }
 
+/** Envoie une photo ou une vidéo (lien public https) avec une légende facultative. */
+export async function sendMedia(phone, { type, url, caption = "" }) {
+  const cfg = whatsappConfig();
+  const kind = type === "video" ? "video" : "image";
+  if (cfg.provider === "meta") {
+    const m = cfg.meta;
+    if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré");
+    const res = await fetch(`https://graph.facebook.com/${m.graphVersion || "v23.0"}/${m.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${m.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: phone, type: kind, [kind]: { link: url, ...(caption ? { caption } : {}) } }),
+    });
+    if (!res.ok) throw new Error(`Envoi ${kind === "video" ? "de la vidéo" : "de la photo"} (Meta) refusé : ${res.status} ${await res.text()}`);
+    return;
+  }
+  const w = cfg.whatixo;
+  const sendUrl = w.mediaSendUrl || w.sendUrl;
+  if (!w.apiKey || !sendUrl) throw new Error("Whatixo non configuré (clé API ou URL d'envoi manquante)");
+  if (!w.deviceId && /\{\{deviceId\}\}/.test(w.mediaBodyTemplate || "")) throw new Error("Identifiant de l'appareil Whatixo (deviceId) manquant");
+  const template = w.mediaBodyTemplate || '{"deviceId": "{{deviceId}}", "to": "{{to}}", "type": "{{type}}", "mediaUrl": "{{mediaUrl}}", "text": "{{caption}}"}';
+  const body = fillTemplate(template, { to: phone, type: kind, mediaUrl: url, caption, apiKey: w.apiKey, deviceId: w.deviceId });
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  if (w.authHeader) headers[w.authHeader] = `${w.authPrefix || ""}${w.apiKey}`;
+  const res = await fetch(sendUrl.replace("{{apiKey}}", encodeURIComponent(w.apiKey)), { method: "POST", headers, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Envoi ${kind === "video" ? "de la vidéo" : "de la photo"} Whatixo refusé : ${res.status} ${await res.text()}`);
+}
+
 // ---------- Réception ----------
 
 export function verifyMetaSignature(rawBody, header, appSecret) {

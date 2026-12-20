@@ -36,7 +36,8 @@ create table if not exists messages (
   text text not null,
   voice boolean not null default false,
   external_id text,
-  media_id text not null default '',  -- photo envoyée par le client
+  media_id text not null default '',  -- photo envoyée par le client, ou lien de la photo/vidéo envoyée
+  reply_to bigint not null default 0,  -- message du client auquel l'agent répondait
   ts bigint not null
 );
 create index if not exists messages_phone_ts on messages (phone, ts);
@@ -107,6 +108,7 @@ create index if not exists auth_attempts_key on auth_attempts (key, at);
 alter table contacts add column if not exists human_until bigint not null default 0;
 alter table contacts add column if not exists last_admin_at bigint not null default 0;
 alter table messages add column if not exists media_id text not null default '';
+alter table messages add column if not exists reply_to bigint not null default 0;
 
 -- Sécurité : seul le serveur (connexion directe à la base) accède aux données.
 -- La sécurité au niveau des lignes est activée sans aucune règle : l'API publique de Supabase ne voit rien.

@@ -50,6 +50,9 @@ const defaults = () => ({
       customerMemory: true, // fiche client + anciennes conversations
       imageRecognition: true, // analyser les photos envoyées par les clients
       visionProvider: "auto", // auto | claude | openai | gemini
+      productMedia: true, // l'agent peut envoyer les photos et vidéos des produits
+      splitMessages: true, // réponses découpées en plusieurs petits messages, comme un humain
+      typingPause: true, // petite pause entre les messages, le temps « d'écrire »
     },
     takeover: {
       enabled: true, // l'agent se met en pause quand vous écrivez au client
@@ -89,6 +92,8 @@ const defaults = () => ({
       idPath: "",
       audioUrlPath: "",
       imageUrlPath: "",
+      mediaSendUrl: "", // vide = même adresse que les messages texte
+      mediaBodyTemplate: '{"deviceId": "{{deviceId}}", "to": "{{to}}", "type": "{{type}}", "mediaUrl": "{{mediaUrl}}", "text": "{{caption}}"}',
     },
     meta: { accessToken: "", phoneNumberId: "", verifyToken: "", appSecret: "", graphVersion: "v23.0" },
   },
@@ -123,6 +128,7 @@ function migrate() {
     await sql`alter table contacts add column if not exists human_until bigint not null default 0`;
     await sql`alter table contacts add column if not exists last_admin_at bigint not null default 0`;
     await sql`alter table messages add column if not exists media_id text not null default ''`;
+    await sql`alter table messages add column if not exists reply_to bigint not null default 0`;
   })().catch((e) => { migrated = null; throw e; });
   return migrated;
 }
@@ -243,8 +249,8 @@ export async function addMessage(phone, msg) {
   const ts = Date.now();
   await getContact(phone);
   const [row] = await sql`
-    insert into messages (phone, role, source, text, voice, external_id, media_id, ts)
-    values (${phone}, ${msg.role}, ${msg.source}, ${msg.text}, ${!!msg.voice}, ${msg.externalId || null}, ${msg.mediaId || ""}, ${ts})
+    insert into messages (phone, role, source, text, voice, external_id, media_id, reply_to, ts)
+    values (${phone}, ${msg.role}, ${msg.source}, ${msg.text}, ${!!msg.voice}, ${msg.externalId || null}, ${msg.mediaId || ""}, ${msg.replyTo || 0}, ${ts})
     on conflict do nothing returning id`;
   if (!row) return null; // doublon
   if (msg.role === "user") {
@@ -259,6 +265,17 @@ export async function addMessage(phone, msg) {
 }
 
 const rowToMessage = (r) => ({ id: r.id, role: r.role, source: r.source, text: r.text, voice: r.voice, mediaId: r.media_id || "", ts: r.ts });
+
+export async function lastUserMessage(phone) {
+  const [r] = await sql`select * from messages where phone = ${phone} and role = 'user' order by ts desc, id desc limit 1`;
+  return r ? rowToMessage(r) : null;
+}
+/** Le message du client a-t-il déjà reçu une réponse (de l'agent pour ce message ou un plus récent, ou de vous) ? */
+export async function isAnswered(phone, userMsgId) {
+  const r = await sql`select 1 from messages where phone = ${phone} and role = 'assistant'
+    and (reply_to >= ${userMsgId} or (source = 'admin' and id > ${userMsgId})) limit 1`;
+  return r.length > 0;
+}
 
 /** Un message identique a-t-il été envoyé à ce client récemment (par l'agent ou depuis l'admin) ? */
 export async function recentlySent(phone, text, ms = 10 * 60 * 1000) {
@@ -436,7 +453,11 @@ export async function saveMedia(id, mime, buffer) {
   await sql`insert into media (id, mime, data, created_at) values (${id}, ${mime}, ${buffer}, ${Date.now()})`;
   // Vocaux générés : 7 jours. Photos des clients : 60 jours.
   const day = 24 * 3600 * 1000;
-  await sql`delete from media where (mime like 'audio/%' and created_at < ${Date.now() - 7 * day}) or created_at < ${Date.now() - 60 * day}`;
+  // Les fichiers des produits (identifiant « p_… ») sont gardés.
+  await sql`delete from media where id not like 'p\\_%' and ((mime like 'audio/%' and created_at < ${Date.now() - 7 * day}) or created_at < ${Date.now() - 60 * day})`;
+}
+export async function deleteMedia(id) {
+  await sql`delete from media where id = ${id}`;
 }
 export async function getMedia(id) {
   const [r] = await sql`select mime, data from media where id = ${id}`;

@@ -206,3 +206,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .takeover > svg { width: 20px; height: 20px; flex: none; }
 .takeover span { flex: 1; }
 .takeover.hidden { display: none; }
+
+/* Photos et vidéos des produits */
+.media-grid { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.media-tile { position: relative; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; background: var(--line); }
+.media-tile img, .media-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-tile button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; }
+.media-add { align-items: center; gap: 8px; }
+.media-add input { flex: 1 1 220px; }
+.media-add .btn svg { width: 16px; height: 16px; }
+.item .thumb { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; flex: none; }

@@ -184,7 +184,7 @@ const PAGES = {
   learning: { title: "Apprentissage", icon: "brain", render: renderLearning, back: "more", desc: "Questions fréquentes validées" },
   ai: { title: "Intelligence artificielle", icon: "spark", render: renderAI, back: "more", desc: "Claude, ChatGPT, Gemini" },
   whatsapp: { title: "WhatsApp", icon: "phone", render: renderWhatsApp, back: "more", desc: "Connexion Whatixo" },
-  voice: { title: "Langues, vocaux, photos", icon: "mic", render: renderVoice, back: "more", desc: "Langues, vocaux, photos, sources" },
+  voice: { title: "Langues, vocaux, photos", icon: "mic", render: renderVoice, back: "more", desc: "Langues, vocaux, photos, style d'écriture" },
   takeover: { title: "Reprise en main", icon: "hand", render: renderTakeover, back: "more", desc: "Quand vous écrivez, l'agent attend" },
   "followup-settings": { title: "Réglages des relances", icon: "clock", render: renderFollowupSettings, back: "more", desc: "Quand et comment relancer" },
   security: { title: "Sécurité", icon: "lock", render: renderSecurity, back: "more", desc: "Empreinte, Face ID" },
@@ -332,7 +332,11 @@ function renderMessages(box, msgs, { pending = false } = {}) {
     const who = m.role === "user" ? "" : m.source === "admin" ? "Vous · " : m.source === "relance" ? "Relance · " : "Agent · ";
     const cls = m.role === "user" ? "in" : "out" + (m.source === "admin" ? " admin" : "");
     let body = (m.voice ? "🔊 " : "") + esc(m.text);
-    if (m.mediaId) {
+    if (m.mediaId && m.role !== "user") {
+      // Photo ou vidéo de produit envoyée par l'agent
+      const url = /^https?:/.test(m.mediaId) ? m.mediaId : `${API}/media/${m.mediaId}`;
+      body = (/^🎬/.test(m.text) ? `<video class="msg-img" src="${esc(url)}" controls preload="metadata"></video>` : `<a href="${esc(url)}" target="_blank" rel="noopener"><img class="msg-img" src="${esc(url)}" alt="" loading="lazy" onerror="this.remove()"></a>`) + `<div>${esc(m.text)}</div>`;
+    } else if (m.mediaId) {
       // Photo du client : l'image, puis ce que l'IA y a reconnu.
       const vision = m.text.replace(/^🖼️ \[Photo envoyée par le client[^\]]*\]\n?/, "").replace(/^Ce que montre la photo : /, "");
       const caption = (m.text.match(/avec ce message : « (.*?) »/) || [])[1] || "";
@@ -595,15 +599,71 @@ async function renderProducts(view) {
       </div>
       <label for="p-desc">Description <span class="hint">(tailles, couleurs, arguments de vente)</span></label>
       <textarea id="p-desc"></textarea>
+      <label for="p-link">Lien de la page du produit <span class="hint">(facultatif)</span></label>
+      <input type="url" id="p-link" placeholder="https://maboutique.com/produit">
+      <label>Photos <span class="hint">(l'agent peut les envoyer au client)</span></label>
+      <div class="media-grid" id="p-images"></div>
+      <div class="row media-add">
+        <input type="url" id="p-image-url" placeholder="Coller le lien d'une photo">
+        <button class="btn sm ghost" id="p-image-add" type="button">Ajouter le lien</button>
+        <label class="btn sm ghost">${icon("image")} Choisir une photo<input type="file" id="p-image-file" accept="image/*" hidden></label>
+      </div>
+      <label>Vidéos courtes</label>
+      <div class="media-grid" id="p-videos"></div>
+      <div class="row media-add">
+        <input type="url" id="p-video-url" placeholder="Coller le lien d'une vidéo (.mp4)">
+        <button class="btn sm ghost" id="p-video-add" type="button">Ajouter le lien</button>
+        <label class="btn sm ghost">${icon("play")} Choisir une vidéo<input type="file" id="p-video-file" accept="video/mp4,video/*" hidden></label>
+      </div>
+      <p class="small muted">Vidéo envoyée depuis l'appareil : 4 Mo maximum (environ 20 à 30 secondes). Pour une vidéo plus longue, collez un lien direct vers le fichier .mp4.</p>
       <label class="switch"><span>Disponible à la vente</span><input type="checkbox" id="p-available" checked></label>
       <div class="actions"><button class="btn" id="p-save">Enregistrer</button><button class="btn ghost hidden" id="p-cancel">Annuler</button></div>
     </div>
     <div class="list">${list.length ? list.map((p) => `
       <div class="item" data-edit="${p.id}">
-        <div class="body"><div class="title">${esc(p.name)} ${p.available ? "" : '<span class="pill">masqué</span>'}</div><div class="sub">${esc(p.description)}</div></div>
+        ${p.images?.[0] ? `<img class="thumb" src="${esc(p.images[0])}" alt="" loading="lazy">` : ""}
+        <div class="body"><div class="title">${esc(p.name)} ${p.available ? "" : '<span class="pill">masqué</span>'}</div><div class="sub">${p.images?.length ? `📷 ${p.images.length} ` : ""}${p.videos?.length ? `🎬 ${p.videos.length} ` : ""}${esc(p.description)}</div></div>
         <div class="meta"><b style="color:var(--text);font-size:14px">${p.price === "" ? "Sur demande" : `${num(p.price)} ${esc(p.currency)}`}</b>${p.stock !== "" ? `<span>stock ${esc(p.stock)}</span>` : ""}</div>
       </div>`).join("") : '<div class="empty">Aucun produit. Vous pouvez aussi envoyer un PDF dans Documents.</div>'}</div>`;
+  let images = [], videos = [];
+  const drawMedia = () => {
+    const tile = (url, kind, i) => `<div class="media-tile">${kind === "v" ? `<video src="${esc(url)}" preload="metadata" muted></video>` : `<img src="${esc(url)}" alt="">`}<button type="button" data-rm="${kind}${i}" aria-label="Retirer">×</button></div>`;
+    $("#p-images").innerHTML = images.map((u, i) => tile(u, "i", i)).join("") || '<span class="small muted">Aucune photo</span>';
+    $("#p-videos").innerHTML = videos.map((u, i) => tile(u, "v", i)).join("") || '<span class="small muted">Aucune vidéo</span>';
+    $$("[data-rm]", view).forEach((b) => (b.onclick = () => {
+      const i = +b.dataset.rm.slice(1);
+      if (b.dataset.rm[0] === "v") videos = videos.filter((_, k) => k !== i);
+      else images = images.filter((_, k) => k !== i);
+      drawMedia();
+    }));
+  };
+  const addUrl = (input, kind, max) => {
+    const v = $(input).value.trim();
+    if (!/^https?:\/\//.test(v)) return toast("Collez un lien qui commence par https://", true);
+    const arr = kind === "v" ? videos : images;
+    if (arr.length >= max) return toast(`${max} maximum`, true);
+    arr.push(v);
+    $(input).value = "";
+    drawMedia();
+  };
+  $("#p-image-add").onclick = () => addUrl("#p-image-url", "i", 6);
+  $("#p-video-add").onclick = () => addUrl("#p-video-url", "v", 3);
+  const upload = async (file, kind, max) => {
+    const arr = kind === "v" ? videos : images;
+    if (arr.length >= max) throw new Error(`${max} maximum`);
+    const dataUrl = kind === "v" ? await readAsDataUrl(file) : await shrinkImage(file, 1600);
+    if (dataUrl.length > 5.7e6) throw new Error("Fichier trop lourd (4 Mo maximum). Collez plutôt un lien.");
+    const r = await api("/api/uploads", { method: "POST", body: { dataUrl } });
+    (kind === "v" ? videos : images).push(r.url);
+    drawMedia();
+  };
+  $("#p-image-file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) await upload(f, "i", 6).then(() => toast("Photo ajoutée ✓")).catch((err) => toast(err.message, true)); };
+  $("#p-video-file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { toast("Envoi de la vidéo…"); await upload(f, "v", 3).then(() => toast("Vidéo ajoutée ✓")).catch((err) => toast(err.message, true)); } };
   const fill = (p) => {
+    images = [...(p?.images || [])];
+    videos = [...(p?.videos || [])];
+    $("#p-link").value = p?.link || "";
+    drawMedia();
     $("#p-id").value = p?.id || ""; $("#p-name").value = p?.name || ""; $("#p-price").value = p?.price ?? ""; $("#p-currency").value = p?.currency || "";
     $("#p-stock").value = p?.stock ?? ""; $("#p-desc").value = p?.description || ""; $("#p-available").checked = p ? p.available : true;
     $("#p-title").textContent = p ? "Modifier le produit" : "Ajouter un produit";
@@ -617,9 +677,10 @@ async function renderProducts(view) {
   };
   $$("[data-edit]", view).forEach((el) => (el.onclick = () => fill(list.find((p) => p.id === el.dataset.edit))));
   $("#p-cancel").onclick = () => fill(null);
+  drawMedia();
   $("#p-save").onclick = (e) => busy(e.currentTarget, async () => {
     const id = $("#p-id").value;
-    const body = { name: $("#p-name").value, price: $("#p-price").value, currency: $("#p-currency").value, stock: $("#p-stock").value, description: $("#p-desc").value, available: $("#p-available").checked };
+    const body = { name: $("#p-name").value, price: $("#p-price").value, currency: $("#p-currency").value, stock: $("#p-stock").value, description: $("#p-desc").value, available: $("#p-available").checked, link: $("#p-link").value.trim(), images, videos };
     await api(id ? "/api/products/" + id : "/api/products", { method: id ? "PUT" : "POST", body });
     toast("Produit enregistré ✓");
     route();
@@ -814,6 +875,7 @@ async function renderWhatsApp(view) {
           <div class="row"><div><label for="w-header">En-tête de la clé</label><input type="text" id="w-header" value="${esc(w.authHeader)}"></div><div><label for="w-prefix">Préfixe</label><input type="text" id="w-prefix" value="${esc(w.authPrefix)}"></div></div>
           <label for="w-body">Corps (texte)</label><textarea id="w-body" class="mono" style="min-height:70px">${esc(w.bodyTemplate)}</textarea>
           <label for="w-audio-url">URL d'envoi des vocaux</label><input type="url" id="w-audio-url" value="${esc(w.audioSendUrl)}">
+          <label for="w-media-body">Corps (photo ou vidéo de produit)</label><textarea id="w-media-body" class="mono" style="min-height:70px">${esc(w.mediaBodyTemplate || "")}</textarea>
           <label for="w-audio-body">Corps (vocal)</label><textarea id="w-audio-body" class="mono" style="min-height:70px">${esc(w.audioBodyTemplate)}</textarea>
           <div class="row">
             <div><label for="w-from">Champ du numéro reçu</label><input type="text" id="w-from" value="${esc(w.fromPath)}" placeholder="auto"></div>
@@ -861,14 +923,14 @@ async function renderWhatsApp(view) {
   $("#w-provider").onchange = (e) => { $("#w-whatixo").classList.toggle("hidden", e.target.value !== "whatixo"); $("#w-meta").classList.toggle("hidden", e.target.value !== "meta"); };
   $$("[data-copy]", view).forEach((b) => (b.onclick = () => { navigator.clipboard.writeText($("#" + b.dataset.copy).textContent); toast("Copié ✓"); }));
   $("#w-save").onclick = (e) => busy(e.currentTarget, async () => {
-    for (const id of ["#w-body", "#w-audio-body"]) {
+    for (const id of ["#w-body", "#w-audio-body", "#w-media-body"]) {
       try { JSON.parse($(id).value.replace(/\{\{\w+\}\}/g, "x")); } catch { throw new Error("Le corps de la requête n'est pas un JSON valide"); }
     }
     await saveSettings({
       provider: $("#w-provider").value,
       whatixo: {
         apiKey: $("#w-key").value.trim(), deviceId: $("#w-device").value.trim(), sendUrl: $("#w-url").value.trim(), authHeader: $("#w-header").value.trim(), authPrefix: $("#w-prefix").value,
-        bodyTemplate: $("#w-body").value, audioSendUrl: $("#w-audio-url").value.trim(), audioBodyTemplate: $("#w-audio-body").value, webhookSecret: $("#w-secret").value.trim(),
+        bodyTemplate: $("#w-body").value, audioSendUrl: $("#w-audio-url").value.trim(), audioBodyTemplate: $("#w-audio-body").value, mediaBodyTemplate: $("#w-media-body").value, webhookSecret: $("#w-secret").value.trim(),
         fromPath: $("#w-from").value.trim(), textPath: $("#w-text").value.trim(), namePath: $("#w-name").value.trim(), audioUrlPath: $("#w-audio").value.trim(), imageUrlPath: $("#w-image").value.trim(),
       },
       meta: { accessToken: $("#m-token").value.trim(), phoneNumberId: $("#m-phone").value.trim(), verifyToken: $("#m-verify").value.trim(), appSecret: $("#m-secret").value.trim() },
@@ -906,6 +968,12 @@ function renderVoice(view) {
       <p class="small muted">Si l'IA choisie échoue, une autre IA configurée prend le relais. Essayez dans « Tester l'agent » avec le bouton photo.</p>
     </div>
     <div class="card">
+      <h2>Façon d'écrire</h2>
+      ${sw("v-split", "Plusieurs petits messages", "Comme un humain, au lieu d'un long message", f.splitMessages !== false)}
+      ${sw("v-pause", "Pause entre les messages", "Le temps « d'écrire » chaque message (1 à 6 secondes)", f.typingPause !== false)}
+      ${sw("v-pmedia", "Envoyer les photos et vidéos des produits", "Ajoutées dans Plus › Produits", f.productMedia !== false)}
+    </div>
+    <div class="card">
       <h2>Réponses vocales</h2>
       <label for="v-replies" style="margin-top:0">L'agent répond par vocal</label>
       <select id="v-replies">${[["never", "Jamais (texte uniquement)"], ["mirror", "Quand le client envoie un vocal"], ["always", "Toujours"]].map(([v, l]) => `<option value="${v}" ${f.voiceReplies === v ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -937,6 +1005,7 @@ function renderVoice(view) {
       useCatalog: $("#v-catalog").checked, useDocuments: $("#v-docs").checked, useSources: $("#v-sources").checked,
       useKnowledge: $("#v-knowledge").checked, learning: $("#v-learning").checked, customerMemory: $("#v-memory").checked,
       imageRecognition: $("#v-images").checked, visionProvider: $("#v-vision").value,
+      splitMessages: $("#v-split").checked, typingPause: $("#v-pause").checked, productMedia: $("#v-pmedia").checked,
     },
   }));
 }
@@ -973,6 +1042,15 @@ async function renderSecurity(view) {
 // ---------------------------------------------------------------------------
 // Tester l'agent
 // ---------------------------------------------------------------------------
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:video\/[^;]*;/, (m) => (/mp4|quicktime|3gpp/.test(m) ? m : "data:video/mp4;")));
+    r.onerror = () => reject(new Error("Impossible de lire ce fichier"));
+    r.readAsDataURL(file);
+  });
+}
+
 /** Réduit une photo (1600 px maximum, JPEG) avant l'envoi. */
 function shrinkImage(file, max = 1600) {
   return new Promise((resolve, reject) => {

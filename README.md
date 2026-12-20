@@ -15,6 +15,8 @@ Un agent commercial qui répond automatiquement à vos clients sur WhatsApp, pil
 - **Suivi des ventes** : étapes (nouveau, intéressé, négociation, promesse, client, perdu), commandes, taux de conversion.
 - **Relances automatiques** : un client qui promet « vendredi » est relancé vendredi ; un client sans date précise est relancé après un délai réglable ; un client silencieux peut l'être aussi. Envoi seulement entre 8 h et 20 h, avec un maximum par client.
 - **Reconnaît les produits sur les photos** envoyées par les clients : l'IA décrit la photo et cherche le produit correspondant dans votre catalogue (activable dans *Langues, vocaux, photos*).
+- **Envoie les photos et vidéos des produits** : dans *Produits*, ajoutez le lien de la page, des photos et de courtes vidéos (un lien ou un fichier depuis le téléphone). Quand un client veut voir un produit, l'agent les lui envoie.
+- **Écrit comme un humain** : la réponse est découpée en 1 à 4 petits messages, avec une courte pause entre chacun (désactivable dans *Langues, vocaux, photos*).
 - **Reprise en main** : pendant que vous tapez un message dans l'administration, l'agent n'envoie rien. Dès que vous avez écrit au client, il vous laisse la main ; si le client écrit ensuite et que vous ne répondez pas dans le délai choisi (10 min par défaut), l'agent répond à votre place. Bouton « Rendre la main » dans chaque conversation.
 - **Passe la main à un humain** quand le client le demande.
 - **Connexion sécurisée** : seule votre adresse Gmail entre, avec Google, un code envoyé par e-mail ou l'empreinte / Face ID (passkey).
