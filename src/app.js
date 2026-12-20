@@ -43,6 +43,18 @@ app.use(async (_req, _res, next) => {
   }
 });
 
+/** Traduit les erreurs de connexion à la base en conseils clairs. */
+function friendlyError(err) {
+  const msg = String(err?.message || err);
+  if (/^La variable/.test(msg)) return msg;
+  if (/ECONNREFUSED 127\.0\.0\.1|ECONNREFUSED ::1/.test(msg)) return "La base de données n'est pas configurée : ajoutez la variable DATABASE_URL sur Netlify (nom exact), puis redéployez le site.";
+  if (/password authentication failed/i.test(msg)) return "Mot de passe de la base Supabase incorrect dans DATABASE_URL. Corrigez-le sur Netlify (ou réinitialisez-le dans Supabase), puis redéployez.";
+  if (/ENOTFOUND|getaddrinfo/i.test(msg)) return "Adresse de la base introuvable : vérifiez DATABASE_URL (copiez celle du « Transaction pooler » de Supabase), puis redéployez.";
+  if (/Tenant or user not found/i.test(msg)) return "Utilisateur Supabase incorrect dans DATABASE_URL : il doit ressembler à postgres.xxxxxxxx (copiez l'adresse du « Transaction pooler »).";
+  if (/relation .* does not exist/i.test(msg)) return "Les tables n'existent pas encore : exécutez le fichier supabase/schema.sql dans l'éditeur SQL de Supabase.";
+  return "Erreur du serveur : " + msg;
+}
+
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
 // ---------------------------------------------------------------------------
@@ -415,5 +427,5 @@ app.post("/api/test/send", async (req, res) => {
 // Erreurs
 app.use((err, _req, res, _next) => {
   console.error("[erreur]", err);
-  res.status(500).json({ error: "Erreur du serveur : " + (err.message || err) });
+  res.status(500).json({ error: friendlyError(err) });
 });

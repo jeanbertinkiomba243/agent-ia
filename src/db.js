@@ -134,6 +134,9 @@ function migrate() {
 }
 
 export async function load() {
+  if (!DATABASE_URL) {
+    throw new Error("La variable DATABASE_URL est absente. Sur Netlify : Site configuration › Environment variables, vérifiez son nom exact (DATABASE_URL), puis Deploys › Trigger deploy.");
+  }
   await migrate();
   const fresh = defaults();
   const rows = await sql`select key, value from kv`;
