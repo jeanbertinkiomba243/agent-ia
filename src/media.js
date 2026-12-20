@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import { db, saveMedia } from "./db.js";
 import { aiConfig } from "./agent.js";
-import { whatsappConfig } from "./whatsapp.js";
+import { whatsappConfig, QR_PROVIDERS } from "./whatsapp.js";
 
 /** Adresse publique du site (réglage, sinon fournie par Netlify). */
 export function publicBase() {
@@ -12,6 +12,7 @@ export function publicBase() {
 /** Télécharge le fichier audio d'un message entrant. */
 export async function downloadMedia(item) {
   const cfg = whatsappConfig();
+  if (QR_PROVIDERS[item.provider]) return QR_PROVIDERS[item.provider].download(cfg[item.provider], item);
   if (item.mediaId) {
     const m = cfg.meta;
     const base = `https://graph.facebook.com/${m.graphVersion || "v23.0"}`;

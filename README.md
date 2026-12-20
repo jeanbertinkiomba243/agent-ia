@@ -4,7 +4,7 @@ Un agent commercial qui répond automatiquement à vos clients sur WhatsApp, pil
 
 ## Ce que fait l'agent
 
-- **Répond sur WhatsApp** via la clé API **Whatixo** (ou l'API officielle WhatsApp Cloud de Meta).
+- **Répond sur WhatsApp** via **Whapi.Cloud**, **Evolution API** (votre serveur), **Whatixo** ou l'API officielle WhatsApp Cloud de Meta.
 - **Suit vos instructions** écrites en langage courant depuis l'administration.
 - **Connaît vos produits** : catalogue, **documents PDF ou texte**, et **pages de votre site web** (relues chaque jour).
 - **Plusieurs IA** : Claude, ChatGPT et Gemini. Vous choisissez l'IA principale ; si elle échoue, l'agent bascule sur une autre (désactivable).
@@ -63,7 +63,15 @@ Sans cela, vous vous connectez avec le mot de passe.
 2. Dans **Plus › Sécurité**, activez l'empreinte / Face ID : les fois suivantes, un toucher suffit.
 3. Sur téléphone, « Ajouter à l'écran d'accueil » pour l'avoir comme une application.
 
-### 6. Brancher WhatsApp (Whatixo)
+### 6. Brancher WhatsApp
+**Avec Whapi.Cloud (conseillé)**
+1. Sur [whapi.cloud](https://whapi.cloud), créez un canal et scannez son QR code avec WhatsApp (*Appareils connectés*).
+2. Dans l'administration, **Plus › WhatsApp** : fournisseur **Whapi.Cloud**, collez le **jeton (Token)** du canal.
+3. Appuyez sur **Brancher automatiquement** : le webhook (`/webhook/whapi`) et le téléchargement des vocaux et photos sont réglés chez Whapi.
+
+**Avec Evolution API (votre propre serveur)** : fournisseur **Evolution API**, renseignez l'adresse du serveur, la clé API et le nom de l'instance, puis **Brancher automatiquement** (webhook `/webhook/evolution`, événement `MESSAGES_UPSERT`, fichiers en base64).
+
+**Avec Whatixo**
 1. Dans l'administration, **Plus › WhatsApp** : collez votre clé API Whatixo (`wtx_…`) et l'identifiant de l'appareil (*device ID*).
 2. Copiez l'**adresse du webhook** affichée (`https://votre-site/webhook/whatixo`).
 3. Dans Whatixo, créez un workflow : déclencheur **Mot-clé WhatsApp** (tous les messages), action **Tirer un webhook** vers cette adresse, avec le corps affiché dans l'administration :
@@ -92,6 +100,7 @@ npm start              # http://localhost:3000
 ## Structure
 - `web/` : application d'administration (HTML, CSS, JS, installable sur mobile)
 - `src/app.js` : API, webhooks WhatsApp, médias
+- `src/whatsapp.js` + `src/wa/` : fournisseurs WhatsApp (un fichier par fournisseur : `whapi.js`, `evolution.js`)
 - `src/agent.js` : IA (Claude, ChatGPT, Gemini), outils, mémoire
 - `src/jobs.js` : réponses en arrière-plan et relances
 - `src/db.js` + `supabase/schema.sql` : base de données Postgres

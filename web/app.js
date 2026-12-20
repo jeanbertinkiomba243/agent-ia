@@ -286,7 +286,7 @@ async function renderHome(view) {
   const iaOk = Object.values(status.ready.ia).some(Boolean);
   const steps = [
     [iaOk, "Ajouter une clé d'IA (Claude, ChatGPT ou Gemini)", "ai"],
-    [status.ready.whatsapp, "Connecter WhatsApp (clé Whatixo et numéro)", "whatsapp"],
+    [status.ready.whatsapp, "Connecter WhatsApp (Whapi, Evolution, Whatixo ou Meta)", "whatsapp"],
     [!!status.lastWebhook, "Recevoir un premier message WhatsApp", "whatsapp"],
     [products.length + docs.length + sources.length > 0, "Ajouter vos produits, un PDF ou votre site", "products"],
     [settings.instructions?.length > 0, "Écrire les instructions de vente", "instructions"],
@@ -887,15 +887,24 @@ async function renderAI(view) {
 // ---------------------------------------------------------------------------
 // WhatsApp
 // ---------------------------------------------------------------------------
+const WA_PROVIDERS = [
+  ["whapi", "Whapi.Cloud (QR code)"],
+  ["evolution", "Evolution API (votre serveur)"],
+  ["whatixo", "Whatixo (clé API)"],
+  ["meta", "API officielle WhatsApp (Meta)"],
+];
+
 async function renderWhatsApp(view) {
   const status = await api("/api/status");
   const w = settings.whatixo;
   const m = settings.meta;
+  const wh = settings.whapi || {};
+  const ev = settings.evolution || {};
   const hookBody = '{"source": "whatixo", "telephone": "{{phone}}", "nom": "{{name}}", "message": "{{message}}"}';
   view.innerHTML = `
     <div class="card">
       <label for="w-provider" style="margin-top:0">Fournisseur</label>
-      <select id="w-provider"><option value="whatixo" ${settings.provider === "whatixo" ? "selected" : ""}>Whatixo (clé API)</option><option value="meta" ${settings.provider === "meta" ? "selected" : ""}>API officielle WhatsApp (Meta)</option></select>
+      <select id="w-provider">${WA_PROVIDERS.map(([v, l]) => `<option value="${v}" ${settings.provider === v ? "selected" : ""}>${l}</option>`).join("")}</select>
       <p class="small" style="margin-bottom:0">${status.ready.whatsapp ? '<span class="pill green">Envoi configuré</span>' : '<span class="pill orange">Envoi à configurer</span>'} ${status.lastWebhook ? `<span class="pill green">Dernier message reçu : ${fmtDate(status.lastWebhook.at)}</span>` : '<span class="pill">Aucun message reçu</span>'}</p>
       ${status.lastWebhook ? `<details class="small" style="margin-top:8px"><summary>Contenu du dernier message reçu</summary><pre style="white-space:pre-wrap;word-break:break-all;margin:8px 0 0">${esc(JSON.stringify(status.lastWebhook.body, null, 2).slice(0, 2000))}</pre></details>` : ""}
     </div>
@@ -935,6 +944,35 @@ async function renderWhatsApp(view) {
         <input type="password" id="w-secret" value="${esc(w.webhookSecret)}" autocomplete="off">
       </div>
     </div>
+    <div id="w-whapi" class="card ${settings.provider === "whapi" ? "" : "hidden"}">
+      <h2>Whapi.Cloud</h2>
+      <ol class="steps small">
+        <li>Sur <b>whapi.cloud</b>, créez un compte puis un canal, et scannez le QR code avec WhatsApp (Appareils connectés).</li>
+        <li>Copiez le <b>jeton (Token)</b> du canal et collez-le ici.</li>
+        <li>Appuyez sur <b>Brancher automatiquement</b> : les messages reçus arriveront sur votre agent, vocaux et photos compris.</li>
+      </ol>
+      <label for="wh-token">Jeton (Token) Whapi</label><input type="password" id="wh-token" value="${esc(wh.token || "")}" autocomplete="off">
+      <label for="wh-secret">Secret du webhook <span class="hint">(facultatif, ajouté à l'adresse)</span></label><input type="password" id="wh-secret" value="${esc(wh.webhookSecret || "")}" autocomplete="off">
+      <details style="margin-top:14px"><summary class="small">Réglage manuel</summary>
+        <p class="small">Dans le canal Whapi › Settings › Webhooks : collez cette adresse, mode <b>Body</b>, événement <b>messages</b> en <b>POST</b>. Activez aussi <b>Auto Download</b> pour les vocaux et les photos.</p>
+        <div class="copy-row"><code id="w-whapi-hook">${esc(status.webhooks.whapi || "")}</code><button class="btn sm ghost" data-copy="w-whapi-hook">Copier</button></div>
+        <label for="wh-url">Adresse de l'API</label><input type="url" id="wh-url" value="${esc(wh.apiUrl || "https://gate.whapi.cloud")}">
+      </details>
+      <div class="actions"><button class="btn ghost" data-connect="whapi">Brancher automatiquement</button></div>
+    </div>
+    <div id="w-evolution" class="card ${settings.provider === "evolution" ? "" : "hidden"}">
+      <h2>Evolution API (votre serveur)</h2>
+      <p class="small muted">Installez Evolution API (version 2) sur votre VPS, créez une instance et scannez son QR code avec WhatsApp.</p>
+      <label for="ev-url">Adresse du serveur</label><input type="url" id="ev-url" value="${esc(ev.apiUrl || "")}" placeholder="https://evolution.mondomaine.com">
+      <label for="ev-key">Clé API (AUTHENTICATION_API_KEY)</label><input type="password" id="ev-key" value="${esc(ev.apiKey || "")}" autocomplete="off">
+      <label for="ev-instance">Nom de l'instance</label><input type="text" id="ev-instance" value="${esc(ev.instance || "")}" placeholder="boutique">
+      <label for="ev-secret">Secret du webhook <span class="hint">(facultatif, ajouté à l'adresse)</span></label><input type="password" id="ev-secret" value="${esc(ev.webhookSecret || "")}" autocomplete="off">
+      <details style="margin-top:14px"><summary class="small">Réglage manuel</summary>
+        <p class="small">Webhook de l'instance : cette adresse, événement <b>MESSAGES_UPSERT</b>, « Webhook Base64 » activé.</p>
+        <div class="copy-row"><code id="w-evo-hook">${esc(status.webhooks.evolution || "")}</code><button class="btn sm ghost" data-copy="w-evo-hook">Copier</button></div>
+      </details>
+      <div class="actions"><button class="btn ghost" data-connect="evolution">Brancher automatiquement</button></div>
+    </div>
     <div id="w-meta" class="card ${settings.provider === "meta" ? "" : "hidden"}">
       <h2>API officielle WhatsApp Cloud</h2>
       <p class="small">Adresse de rappel à coller dans Meta for Developers :</p>
@@ -955,9 +993,9 @@ async function renderWhatsApp(view) {
       </div>
       <div class="actions"><button class="btn ghost" id="t-send">Envoyer le test</button></div>
     </div>`;
-  $("#w-provider").onchange = (e) => { $("#w-whatixo").classList.toggle("hidden", e.target.value !== "whatixo"); $("#w-meta").classList.toggle("hidden", e.target.value !== "meta"); };
+  $("#w-provider").onchange = (e) => { for (const [v] of WA_PROVIDERS) $("#w-" + v).classList.toggle("hidden", e.target.value !== v); };
   $$("[data-copy]", view).forEach((b) => (b.onclick = () => { navigator.clipboard.writeText($("#" + b.dataset.copy).textContent); toast("Copié ✓"); }));
-  $("#w-save").onclick = (e) => busy(e.currentTarget, async () => {
+  async function saveWhatsApp() {
     for (const id of ["#w-body", "#w-audio-body", "#w-media-body"]) {
       try { JSON.parse($(id).value.replace(/\{\{\w+\}\}/g, "x")); } catch { throw new Error("Le corps de la requête n'est pas un JSON valide"); }
     }
@@ -969,9 +1007,20 @@ async function renderWhatsApp(view) {
         fromPath: $("#w-from").value.trim(), textPath: $("#w-text").value.trim(), namePath: $("#w-name").value.trim(), audioUrlPath: $("#w-audio").value.trim(), imageUrlPath: $("#w-image").value.trim(),
       },
       meta: { accessToken: $("#m-token").value.trim(), phoneNumberId: $("#m-phone").value.trim(), verifyToken: $("#m-verify").value.trim(), appSecret: $("#m-secret").value.trim() },
+      whapi: { token: $("#wh-token").value.trim(), webhookSecret: $("#wh-secret").value.trim(), apiUrl: $("#wh-url").value.trim() || "https://gate.whapi.cloud" },
+      evolution: { apiUrl: $("#ev-url").value.trim(), apiKey: $("#ev-key").value.trim(), instance: $("#ev-instance").value.trim(), webhookSecret: $("#ev-secret").value.trim() },
     });
+  }
+  $("#w-save").onclick = (e) => busy(e.currentTarget, async () => {
+    await saveWhatsApp();
     route();
   });
+  // Enregistre puis demande au fournisseur d'envoyer les messages reçus à ce site.
+  $$("[data-connect]", view).forEach((b) => (b.onclick = (e) => busy(e.currentTarget, async () => {
+    await saveWhatsApp();
+    await api("/api/whatsapp/connect", { method: "POST", body: { provider: b.dataset.connect } });
+    toast("Branché ✓ Envoyez un message à votre numéro pour tester.");
+  })));
   $("#t-send").onclick = (e) => busy(e.currentTarget, async () => { await api("/api/test/send", { method: "POST", body: { phone: $("#t-phone").value, text: $("#t-text").value } }); toast("Message envoyé ✓"); });
 }
 
