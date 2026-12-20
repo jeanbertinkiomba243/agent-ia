@@ -17,6 +17,6 @@ setInterval(() => runJob({ type: "cron" }).catch((e) => console.error("[relances
 
 app.listen(PORT, () => {
   console.log(`Agent IA WhatsApp démarré : http://localhost:${PORT}`);
-  if (!process.env.ADMIN_EMAIL) console.warn("⚠️  Définissez ADMIN_EMAIL (votre adresse Gmail) dans le fichier .env.");
+  if (!process.env.ADMIN_PASSWORD) console.warn("⚠️  Définissez ADMIN_PASSWORD (mot de passe administrateur) dans le fichier .env.");
   if (!process.env.DATABASE_URL) console.warn("⚠️  Définissez DATABASE_URL (base Supabase) dans le fichier .env.");
 });

@@ -1,9 +1,8 @@
 // Connexion à l'administration : uniquement l'adresse Gmail de l'administrateur.
 //  1. "Se connecter avec Google" (compte Google = ADMIN_EMAIL)
-//  2. Code de vérification envoyé par e-mail (secours en cas de perte d'accès)
+//  2. Mot de passe administrateur (variable ADMIN_PASSWORD)
 //  3. Empreinte digitale / Face ID (passkey WebAuthn) une fois connecté
 import crypto from "node:crypto";
-import nodemailer from "nodemailer";
 import {
   generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
@@ -13,6 +12,7 @@ import { db, save, setAuthState, getAuthState, deleteAuthState, tooManyAttempts 
 const SESSION_DAYS = 30;
 export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 
 /** Crée la clé de signature des sessions si besoin (à appeler après load()). */
 export async function ensureSessionSecret() {
@@ -30,17 +30,6 @@ const safeEqual = (a, b) => {
   const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
-
-/** Explique en clair pourquoi l'e-mail n'est pas parti. */
-function smtpHint(e) {
-  const m = `${e?.code || ""} ${e?.responseCode || ""} ${e?.message || e}`;
-  if (/SMTP non configur/i.test(m)) return m.trim();
-  if (/535|534|EAUTH|Username and Password not accepted|BadCredentials|Application-specific password required/i.test(m)) {
-    return "Gmail refuse la connexion : SMTP_PASS doit être un mot de passe d'application de 16 lettres (sans espaces) créé sur myaccount.google.com/apppasswords avec le même compte que SMTP_USER. Corrigez-le sur Netlify puis redéployez.";
-  }
-  if (/ETIMEDOUT|ECONNECTION|ECONNREFUSED|ESOCKET|EDNS/i.test(m)) return "Le serveur d'e-mail ne répond pas (SMTP_HOST ou SMTP_PORT). Laissez SMTP_HOST=smtp.gmail.com et SMTP_PORT=465, ou supprimez ces deux variables.";
-  return "Impossible d'envoyer l'e-mail : " + String(e?.message || e).slice(0, 200);
-}
 
 export function issueToken() {
   const exp = String(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
@@ -66,9 +55,9 @@ export function authRoutes(app) {
   app.get("/auth/config", (req, res) => {
     res.json({
       googleClientId: GOOGLE_CLIENT_ID,
-      emailHint: ADMIN_EMAIL ? ADMIN_EMAIL.replace(/^(.).*(@.*)$/, "$1•••$2") : "",
+      password: Boolean(ADMIN_PASSWORD),
       passkeys: db().passkeys.length,
-      configured: Boolean(ADMIN_EMAIL),
+      configured: Boolean(ADMIN_PASSWORD || (ADMIN_EMAIL && GOOGLE_CLIENT_ID)),
     });
   });
 
@@ -89,34 +78,12 @@ export function authRoutes(app) {
     }
   });
 
-  // 2. Code par e-mail
-  app.post("/auth/email/send", async (req, res) => {
-    if (!ADMIN_EMAIL) return res.status(500).json({ error: "ADMIN_EMAIL n'est pas défini sur le serveur." });
-    if (String(req.body?.email || "").trim().toLowerCase() !== ADMIN_EMAIL) {
-      // Même réponse que pour la bonne adresse : on ne révèle pas l'adresse autorisée.
-      return res.json({ ok: true });
-    }
-    if (await tooMany("send", 5, 15 * 60 * 1000)) return res.status(429).json({ error: "Trop de codes demandés, réessayez dans 15 minutes." });
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-    await setAuthState("email_code", { hash: crypto.createHash("sha256").update(code).digest("hex"), tries: 0 }, 10 * 60 * 1000);
-    try {
-      await sendCode(code);
-      res.json({ ok: true });
-    } catch (e) {
-      console.error("[auth] envoi du code impossible :", e.message || e);
-      res.status(502).json({ error: smtpHint(e) });
-    }
-  });
-  app.post("/auth/email/verify", async (req, res) => {
-    const pending = await getAuthState("email_code");
-    if (!pending) return res.status(401).json({ error: "Code expiré, demandez-en un nouveau." });
-    if (await tooMany("verify", 5, 10 * 60 * 1000)) {
-      await deleteAuthState("email_code");
-      return res.status(429).json({ error: "Trop d'essais, demandez un nouveau code." });
-    }
-    const hash = crypto.createHash("sha256").update(String(req.body?.code || "").trim()).digest("hex");
-    if (!safeEqual(hash, pending.hash)) return res.status(401).json({ error: "Code incorrect" });
-    await deleteAuthState("email_code");
+  // 2. Mot de passe
+  app.post("/auth/password", async (req, res) => {
+    if (!ADMIN_PASSWORD) return res.status(500).json({ error: "ADMIN_PASSWORD n'est pas défini sur Netlify. Ajoutez-le puis redéployez." });
+    if (await tooMany("password", 5, 15 * 60 * 1000)) return res.status(429).json({ error: "Trop d'essais, réessayez dans 15 minutes." });
+    const h = (v) => crypto.createHash("sha256").update(String(v)).digest("hex");
+    if (!safeEqual(h(req.body?.password || ""), h(ADMIN_PASSWORD))) return res.status(401).json({ error: "Mot de passe incorrect" });
     res.json({ token: issueToken() });
   });
 
@@ -161,7 +128,7 @@ export function authRoutes(app) {
     }
   });
   app.post("/auth/passkey/login/options", async (req, res) => {
-    if (!db().passkeys.length) return res.status(400).json({ error: "Aucune empreinte enregistrée. Connectez-vous d'abord avec Google ou un code." });
+    if (!db().passkeys.length) return res.status(400).json({ error: "Aucune empreinte enregistrée. Connectez-vous d'abord avec le mot de passe." });
     if (await tooMany("pk:" + req.ip, 30, 15 * 60 * 1000)) return res.status(429).json({ error: "Trop de tentatives." });
     const options = await generateAuthenticationOptions({
       rpID: new URL(appOrigin(req)).hostname,
@@ -205,26 +172,3 @@ export function authRoutes(app) {
   });
 }
 
-async function sendCode(code) {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    // Pas encore de messagerie configurée : le code apparaît seulement dans les journaux du serveur.
-    console.warn(`[auth] SMTP non configuré. Code de connexion : ${code} (valable 10 minutes)`);
-    return;
-  }
-  const transport = nodemailer.createTransport({
-    host: process.env.SMTP_HOST || "smtp.gmail.com",
-    port: Number(process.env.SMTP_PORT || 465),
-    secure: Number(process.env.SMTP_PORT || 465) === 465,
-    // Google affiche le mot de passe d'application avec des espaces : on les retire.
-    auth: { user: process.env.SMTP_USER.trim(), pass: process.env.SMTP_PASS.replace(/\s+/g, "") },
-    connectionTimeout: 8000,
-    greetingTimeout: 8000,
-  });
-  await transport.sendMail({
-    from: `"Agent IA WhatsApp" <${process.env.SMTP_USER}>`,
-    to: ADMIN_EMAIL,
-    subject: `Votre code de connexion : ${code}`,
-    text: `Votre code de connexion à l'administration de l'agent IA est : ${code}\n\nIl est valable 10 minutes. Si vous n'avez rien demandé, ignorez cet e-mail.`,
-    html: `<p>Votre code de connexion à l'administration de l'agent IA :</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p><p>Il est valable 10 minutes. Si vous n'avez rien demandé, ignorez cet e-mail.</p>`,
-  });
-}
