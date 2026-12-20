@@ -135,7 +135,8 @@ function stripMasked(patch) {
   return patch;
 }
 
-app.get("/api/status", (req, res) => {
+app.get("/api/status", async (req, res) => {
+  const [err] = await sql`select phone, name, last_error, updated_at from contacts where last_error <> '' and phone not like 'test%' order by updated_at desc limit 1`;
   const cfg = whatsappConfig();
   const base = publicBase() || `${req.protocol}://${req.get("host")}`;
   const s = db().settings;
@@ -149,6 +150,7 @@ app.get("/api/status", (req, res) => {
       whatsapp: cfg.provider === "meta" ? Boolean(cfg.meta.accessToken && cfg.meta.phoneNumberId) : Boolean(cfg.whatixo.apiKey && cfg.whatixo.sendUrl),
     },
     lastWebhook: db().lastWebhook || null,
+    lastReplyError: err ? { phone: err.phone, name: err.name, error: err.last_error, at: Number(err.updated_at) } : null,
   });
 });
 

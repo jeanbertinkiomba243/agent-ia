@@ -261,7 +261,13 @@ async function renderHome(view) {
     [settings.instructions?.length > 0, "Écrire les instructions de vente", "instructions"],
   ];
   const todo = steps.filter((s) => !s[0]);
+  const re = status.lastReplyError;
   view.innerHTML = `
+    ${re ? `<a class="card" href="#/chat/${encodeURIComponent(re.phone)}" style="display:block;text-decoration:none;color:inherit;border:1px solid var(--danger)">
+      <span class="pill red">L'agent n'a pas pu répondre</span>
+      <p class="small" style="margin:8px 0 0">${esc(re.name || "+" + re.phone)} · ${fmtDate(re.at)}<br><b>${esc(re.error.slice(0, 300))}</b></p>
+      <p class="small muted" style="margin:6px 0 0">${/cl[ée].*manquante|Aucune IA|401|403|invalid.*key|api key/i.test(re.error) ? "Ajoutez ou corrigez votre clé dans Intelligence artificielle." : "Ouvrez la conversation pour voir le détail."}</p>
+    </a>` : ""}
     <div class="card">
       <label class="switch">
         <span>L'agent répond aux clients<small>Désactivez-le pour répondre vous-même.</small></span>
@@ -969,6 +975,12 @@ function renderVoice(view) {
       ${sw("v-pmedia", "Envoyer les photos et vidéos des produits", "Ajoutées dans Plus › Produits", f.productMedia !== false)}
     </div>
     <div class="card">
+      <h2>Message d'attente</h2>
+      ${sw("v-fallback", "Répondre même si l'IA ne marche pas", "Sans clé d'IA ou en cas de panne, ce message est envoyé (au plus une fois toutes les 6 heures par client)", f.fallbackEnabled !== false)}
+      <label for="v-fbmsg">Message</label>
+      <textarea id="v-fbmsg" rows="3">${esc(f.fallbackMessage ?? "")}</textarea>
+    </div>
+    <div class="card">
       <h2>Réponses vocales</h2>
       <label for="v-replies" style="margin-top:0">L'agent répond par vocal</label>
       <select id="v-replies">${[["never", "Jamais (texte uniquement)"], ["mirror", "Quand le client envoie un vocal"], ["always", "Toujours"]].map(([v, l]) => `<option value="${v}" ${f.voiceReplies === v ? "selected" : ""}>${l}</option>`).join("")}</select>
@@ -1001,6 +1013,7 @@ function renderVoice(view) {
       useKnowledge: $("#v-knowledge").checked, learning: $("#v-learning").checked, customerMemory: $("#v-memory").checked,
       imageRecognition: $("#v-images").checked, visionProvider: $("#v-vision").value,
       splitMessages: $("#v-split").checked, typingPause: $("#v-pause").checked, productMedia: $("#v-pmedia").checked,
+      fallbackEnabled: $("#v-fallback").checked, fallbackMessage: $("#v-fbmsg").value.trim(),
     },
   }));
 }
