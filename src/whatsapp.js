@@ -1,10 +1,22 @@
 // Connexion à WhatsApp : envoi et réception des messages.
-// Deux modes :
-//  - "whatixo" : fournisseur HTTP avec clé API (Whatixo ou équivalent). L'URL d'envoi, l'en-tête
-//                de la clé et le format du corps se règlent depuis la page administrateur.
-//  - "meta"    : API officielle WhatsApp Cloud de Meta.
+// Fournisseurs :
+//  - "whapi"     : Whapi.Cloud (numéro relié par QR code, jeton) → src/wa/whapi.js
+//  - "evolution" : Evolution API sur votre propre serveur (VPS) → src/wa/evolution.js
+//  - "whatixo"   : fournisseur HTTP avec clé API (Whatixo ou équivalent). L'URL d'envoi, l'en-tête
+//                  de la clé et le format du corps se règlent depuis la page administrateur.
+//  - "meta"      : API officielle WhatsApp Cloud de Meta.
+// Pour ajouter un fournisseur : un fichier dans src/wa/ (sendText, sendAudio, sendMedia, parse,
+// download, connect, ready), puis l'ajouter à QR_PROVIDERS ci-dessous et à la page WhatsApp.
 import crypto from "node:crypto";
 import { db } from "./db.js";
+import * as whapi from "./wa/whapi.js";
+import * as evolution from "./wa/evolution.js";
+import { normalizePhone } from "./wa/common.js";
+
+export { normalizePhone };
+
+/** Fournisseurs « modernes » (un fichier chacun dans src/wa/). */
+export const QR_PROVIDERS = { whapi, evolution };
 
 const env = (k) => process.env[k] || "";
 
@@ -26,12 +38,26 @@ export function whatsappConfig() {
       verifyToken: s.meta.verifyToken || env("WHATSAPP_VERIFY_TOKEN"),
       appSecret: s.meta.appSecret || env("WHATSAPP_APP_SECRET"),
     },
+    whapi: {
+      ...s.whapi,
+      token: String(s.whapi?.token || env("WHAPI_TOKEN") || "").trim(),
+      webhookSecret: s.whapi?.webhookSecret || env("WHAPI_WEBHOOK_SECRET"),
+    },
+    evolution: {
+      ...s.evolution,
+      apiUrl: String(s.evolution?.apiUrl || env("EVOLUTION_API_URL") || "").trim(),
+      apiKey: String(s.evolution?.apiKey || env("EVOLUTION_API_KEY") || "").trim(),
+      instance: String(s.evolution?.instance || env("EVOLUTION_INSTANCE") || "").trim(),
+      webhookSecret: s.evolution?.webhookSecret || env("EVOLUTION_WEBHOOK_SECRET"),
+    },
   };
 }
 
-/** Numéro "propre" : chiffres uniquement (retire +, espaces, @c.us, @s.whatsapp.net...). */
-export function normalizePhone(v) {
-  return String(v ?? "").split("@")[0].replace(/[^\d]/g, "");
+/** Le fournisseur choisi est-il prêt à envoyer ? */
+export function whatsappReady(cfg = whatsappConfig()) {
+  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].ready(cfg[cfg.provider]);
+  if (cfg.provider === "meta") return Boolean(cfg.meta.accessToken && cfg.meta.phoneNumberId);
+  return Boolean(cfg.whatixo.apiKey && cfg.whatixo.sendUrl);
 }
 
 /** Découpe un long texte (WhatsApp limite à 4096 caractères). */
@@ -57,8 +83,10 @@ function fillTemplate(template, vars) {
 
 export async function sendText(phone, text) {
   const cfg = whatsappConfig();
+  const qr = QR_PROVIDERS[cfg.provider];
   for (const part of splitText(text)) {
-    if (cfg.provider === "meta") await sendMeta(cfg.meta, phone, part);
+    if (qr) await qr.sendText(cfg[cfg.provider], phone, part);
+    else if (cfg.provider === "meta") await sendMeta(cfg.meta, phone, part);
     else await sendWhatixo(cfg.whatixo, phone, part);
   }
 }
@@ -98,6 +126,7 @@ function describeBody(body) {
 /** Envoie un vocal accessible publiquement à l'adresse audioUrl. */
 export async function sendAudio(phone, audioUrl) {
   const cfg = whatsappConfig();
+  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendAudio(cfg[cfg.provider], phone, audioUrl);
   if (cfg.provider === "meta") {
     const m = cfg.meta;
     if (!m.accessToken || !m.phoneNumberId) throw new Error("WhatsApp (Meta) non configuré");
@@ -121,6 +150,7 @@ export async function sendAudio(phone, audioUrl) {
 /** Envoie une photo ou une vidéo (lien public https) avec une légende facultative. */
 export async function sendMedia(phone, { type, url, caption = "" }) {
   const cfg = whatsappConfig();
+  if (QR_PROVIDERS[cfg.provider]) return QR_PROVIDERS[cfg.provider].sendMedia(cfg[cfg.provider], phone, { type, url, caption });
   const kind = type === "video" ? "video" : "image";
   if (cfg.provider === "meta") {
     const m = cfg.meta;
@@ -157,6 +187,7 @@ export function verifyMetaSignature(rawBody, header, appSecret) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** Vérifie le ?secret=… de l'adresse du webhook (si un secret est réglé). */
 export function verifyWhatixoSecret(req, secret) {
   if (!secret) return true;
   const given = req.query.secret || req.get("x-hook-token") || req.get("x-webhook-secret") || "";
@@ -186,6 +217,7 @@ function textOfMetaMessage(m) {
 /** Renvoie la liste des messages entrants { id, phone, name, text } contenus dans le webhook. */
 export function parseIncoming(body, provider) {
   if (!body || typeof body !== "object") return [];
+  if (QR_PROVIDERS[provider]) return QR_PROVIDERS[provider].parse(body);
   // Format Meta (aussi utilisé par plusieurs fournisseurs basés sur l'API Cloud)
   if (body.object === "whatsapp_business_account" || Array.isArray(body.entry)) {
     const out = [];

@@ -77,7 +77,9 @@ const defaults = () => ({
       openai: { apiKey: "", model: "gpt-6-luna" },
       gemini: { apiKey: "", model: "gemini-flash-latest" },
     },
-    provider: "whatixo", // whatixo | meta
+    provider: "whatixo", // whapi | evolution | whatixo | meta
+    whapi: { token: "", apiUrl: "https://gate.whapi.cloud", webhookSecret: "" },
+    evolution: { apiUrl: "", apiKey: "", instance: "", webhookSecret: "" },
     whatixo: {
       apiKey: "",
       deviceId: "",

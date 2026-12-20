@@ -13,7 +13,7 @@ import { PROVIDERS, aiConfig } from "./agent.js";
 import { addSource, fetchSource } from "./sources.js";
 import { addDocument } from "./documents.js";
 import { publicBase } from "./media.js";
-import { parseIncoming, sendText, verifyMetaSignature, verifyWhatixoSecret, whatsappConfig, normalizePhone } from "./whatsapp.js";
+import { parseIncoming, sendText, verifyMetaSignature, verifyWhatixoSecret, whatsappConfig, whatsappReady, normalizePhone, QR_PROVIDERS } from "./whatsapp.js";
 import { trigger, internalKey, runJob, humanHasHand } from "./jobs.js";
 
 export const app = express();
@@ -75,6 +75,36 @@ app.post("/webhook/whatixo", async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Copie du dernier message reçu pour l'administration, sans les gros fichiers (base64). */
+function shrink(v) {
+  if (typeof v === "string") return v.length > 500 ? v.slice(0, 80) + `… (${v.length} caractères)` : v;
+  if (Array.isArray(v)) return v.slice(0, 20).map(shrink);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shrink(x)]));
+  return v;
+}
+
+// Whapi.Cloud et Evolution API (numéro relié par QR code)
+for (const name of Object.keys(QR_PROVIDERS)) {
+  app.get(`/webhook/${name}`, (_req, res) => res.json({ ok: true }));
+  app.post(`/webhook/${name}`, async (req, res) => {
+    const cfg = whatsappConfig()[name];
+    if (!verifyWhatixoSecret(req, cfg.webhookSecret)) return res.sendStatus(401);
+    const items = parseIncoming(req.body, name);
+    // Les accusés de lecture, statuts, etc. ne remplacent pas le dernier vrai message reçu.
+    if (items.length) {
+      db().lastWebhook = { at: Date.now(), provider: name, body: shrink(req.body) };
+      await save("lastWebhook");
+    }
+    await enqueue(items);
+    res.json({ ok: true });
+  });
+}
+
+/** Adresse du webhook à donner au fournisseur (avec le secret s'il y en a un). */
+function webhookUrl(base, name, secret, reveal = false) {
+  return `${base}/webhook/${name}${secret ? `?secret=${reveal ? encodeURIComponent(secret) : "VOTRE_SECRET"}` : ""}`;
+}
+
 // API officielle Meta (WhatsApp Cloud)
 app.get("/webhook/meta", (req, res) => {
   const { meta } = whatsappConfig();
@@ -113,6 +143,7 @@ app.use("/api", requireAdmin);
 const SECRET_FIELDS = [
   ["ai", "claude", "apiKey"], ["ai", "openai", "apiKey"], ["ai", "gemini", "apiKey"],
   ["whatixo", "apiKey"], ["whatixo", "webhookSecret"], ["meta", "accessToken"], ["meta", "appSecret"],
+  ["whapi", "token"], ["whapi", "webhookSecret"], ["evolution", "apiKey"], ["evolution", "webhookSecret"],
 ];
 const MASK = "••••••";
 
@@ -142,12 +173,14 @@ app.get("/api/status", async (req, res) => {
   const s = db().settings;
   res.json({
     webhooks: {
-      whatixo: `${base}/webhook/whatixo${cfg.whatixo.webhookSecret ? "?secret=VOTRE_SECRET" : ""}`,
+      whatixo: webhookUrl(base, "whatixo", cfg.whatixo.webhookSecret),
       meta: `${base}/webhook/meta`,
+      whapi: webhookUrl(base, "whapi", cfg.whapi.webhookSecret),
+      evolution: webhookUrl(base, "evolution", cfg.evolution.webhookSecret),
     },
     ready: {
       ia: Object.fromEntries(PROVIDERS.map((p) => [p, Boolean(aiConfig(p).apiKey)])),
-      whatsapp: cfg.provider === "meta" ? Boolean(cfg.meta.accessToken && cfg.meta.phoneNumberId) : Boolean(cfg.whatixo.apiKey && cfg.whatixo.sendUrl),
+      whatsapp: whatsappReady(cfg),
     },
     lastWebhook: db().lastWebhook || null,
     lastReplyError: err ? { phone: err.phone, name: err.name, error: err.last_error, at: Number(err.updated_at) } : null,
@@ -186,7 +219,7 @@ app.get("/api/ai/models/:provider", async (req, res) => {
   }
 });
 app.put("/api/settings", async (req, res) => {
-  const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "takeover", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta"];
+  const allowed = ["businessName", "instructions", "botEnabled", "historyLimit", "timezone", "publicUrl", "features", "followups", "takeover", "aiProvider", "aiFallback", "ai", "provider", "whatixo", "meta", "whapi", "evolution"];
   const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k)));
   await updateSettings(stripMasked(patch));
   res.json(maskedSettings());
@@ -447,6 +480,22 @@ app.post("/api/conversations/:phone/release", async (req, res) => {
   if (last?.role === "user" && c?.botActive && db().settings.botEnabled) await trigger({ type: "reply", phone, afterId: last.id, force: true });
   res.json({ ok: true });
 });
+// Règle automatiquement le webhook chez Whapi ou Evolution (adresse de ce site).
+app.post("/api/whatsapp/connect", async (req, res) => {
+  const name = String(req.body?.provider || "");
+  if (!QR_PROVIDERS[name]) return res.status(400).json({ error: "Fournisseur inconnu" });
+  const base = publicBase() || `${req.protocol}://${req.get("host")}`;
+  if (!/^https:\/\//.test(base)) return res.status(400).json({ error: "L'adresse publique du site (https://…) est inconnue. Renseignez-la dans les réglages." });
+  const cfg = whatsappConfig()[name];
+  const url = webhookUrl(base, name, cfg.webhookSecret, true);
+  try {
+    await QR_PROVIDERS[name].connect(cfg, url);
+    res.json({ ok: true, url: webhookUrl(base, name, cfg.webhookSecret) });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
 app.post("/api/test/send", async (req, res) => {
   try {
     const phone = normalizePhone(req.body?.phone);
