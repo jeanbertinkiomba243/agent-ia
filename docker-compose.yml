@@ -1,0 +1,19 @@
+# Agent IA sur un VPS : docker compose up -d --build
+# Nom de projet propre ("agent-ia") pour ne jamais toucher aux autres applications Docker du serveur.
+name: agent-ia
+
+services:
+  agent:
+    build: .
+    container_name: agent-ia
+    restart: unless-stopped        # redémarre tout seul (plantage ou reboot du serveur)
+    env_file: .env
+    environment:
+      PORT: "3000"
+    ports:
+      - "${AGENT_PORT:-3001}:3000" # port du serveur -> port de l'agent dans le conteneur
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
