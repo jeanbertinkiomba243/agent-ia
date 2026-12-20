@@ -31,6 +31,17 @@ const safeEqual = (a, b) => {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
+/** Explique en clair pourquoi l'e-mail n'est pas parti. */
+function smtpHint(e) {
+  const m = `${e?.code || ""} ${e?.responseCode || ""} ${e?.message || e}`;
+  if (/SMTP non configur/i.test(m)) return m.trim();
+  if (/535|534|EAUTH|Username and Password not accepted|BadCredentials|Application-specific password required/i.test(m)) {
+    return "Gmail refuse la connexion : SMTP_PASS doit être un mot de passe d'application de 16 lettres (sans espaces) créé sur myaccount.google.com/apppasswords avec le même compte que SMTP_USER. Corrigez-le sur Netlify puis redéployez.";
+  }
+  if (/ETIMEDOUT|ECONNECTION|ECONNREFUSED|ESOCKET|EDNS/i.test(m)) return "Le serveur d'e-mail ne répond pas (SMTP_HOST ou SMTP_PORT). Laissez SMTP_HOST=smtp.gmail.com et SMTP_PORT=465, ou supprimez ces deux variables.";
+  return "Impossible d'envoyer l'e-mail : " + String(e?.message || e).slice(0, 200);
+}
+
 export function issueToken() {
   const exp = String(Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
   return `${exp}.${sign(exp)}`;
@@ -93,7 +104,7 @@ export function authRoutes(app) {
       res.json({ ok: true });
     } catch (e) {
       console.error("[auth] envoi du code impossible :", e.message || e);
-      res.status(502).json({ error: "Impossible d'envoyer l'e-mail. Vérifiez les réglages SMTP du serveur." });
+      res.status(502).json({ error: smtpHint(e) });
     }
   });
   app.post("/auth/email/verify", async (req, res) => {
@@ -204,7 +215,10 @@ async function sendCode(code) {
     host: process.env.SMTP_HOST || "smtp.gmail.com",
     port: Number(process.env.SMTP_PORT || 465),
     secure: Number(process.env.SMTP_PORT || 465) === 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    // Google affiche le mot de passe d'application avec des espaces : on les retire.
+    auth: { user: process.env.SMTP_USER.trim(), pass: process.env.SMTP_PASS.replace(/\s+/g, "") },
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
   });
   await transport.sendMail({
     from: `"Agent IA WhatsApp" <${process.env.SMTP_USER}>`,
